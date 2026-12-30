@@ -176,7 +176,10 @@ mod tests {
         };
         assert_eq!(
             plan_transition(current, DesiredEngines::from(OperatingMode::DpiOnly)),
-            vec![EngineAction::Stop(EngineKind::MihomoVpn)]
+            vec![
+                EngineAction::Start(EngineKind::FlowsealDpi),
+                EngineAction::Stop(EngineKind::MihomoVpn)
+            ]
         );
     }
 
