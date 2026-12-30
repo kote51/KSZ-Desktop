@@ -77,19 +77,10 @@ impl EngineSnapshot {
 /// Produce a deterministic transition plan without performing system changes.
 /// Running and degraded engines count as present; the supervisor must health-check
 /// degraded engines before declaring the requested mode ready.
-pub fn plan_transition(
-    current: EngineSnapshot,
-    desired: DesiredEngines,
-) -> Vec<EngineAction> {
+pub fn plan_transition(current: EngineSnapshot, desired: DesiredEngines) -> Vec<EngineAction> {
     let mut actions = Vec::with_capacity(2);
-    let dpi_present = matches!(
-        current.dpi,
-        EngineState::Running | EngineState::Degraded
-    );
-    let vpn_present = matches!(
-        current.vpn,
-        EngineState::Running | EngineState::Degraded
-    );
+    let dpi_present = matches!(current.dpi, EngineState::Running | EngineState::Degraded);
+    let vpn_present = matches!(current.vpn, EngineState::Running | EngineState::Degraded);
 
     if desired.dpi && !dpi_present {
         actions.push(EngineAction::Start(EngineKind::FlowsealDpi));
@@ -231,10 +222,8 @@ mod tests {
             dpi: EngineState::Running,
             vpn: EngineState::Running,
         };
-        assert!(plan_transition(
-            current,
-            DesiredEngines::from(OperatingMode::DpiAndVpn)
-        )
-        .is_empty());
+        assert!(
+            plan_transition(current, DesiredEngines::from(OperatingMode::DpiAndVpn)).is_empty()
+        );
     }
 }
