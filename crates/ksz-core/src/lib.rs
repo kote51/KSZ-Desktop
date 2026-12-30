@@ -35,9 +35,18 @@ pub struct DesiredEngines {
 impl From<OperatingMode> for DesiredEngines {
     fn from(mode: OperatingMode) -> Self {
         match mode {
-            OperatingMode::DpiOnly => Self { dpi: true, vpn: false },
-            OperatingMode::DpiAndVpn => Self { dpi: true, vpn: true },
-            OperatingMode::VpnOnly => Self { dpi: false, vpn: true },
+            OperatingMode::DpiOnly => Self {
+                dpi: true,
+                vpn: false,
+            },
+            OperatingMode::DpiAndVpn => Self {
+                dpi: true,
+                vpn: true,
+            },
+            OperatingMode::VpnOnly => Self {
+                dpi: false,
+                vpn: true,
+            },
         }
     }
 }
@@ -58,17 +67,29 @@ pub struct EngineSnapshot {
 
 impl EngineSnapshot {
     pub const fn stopped() -> Self {
-        Self { dpi: EngineState::Stopped, vpn: EngineState::Stopped }
+        Self {
+            dpi: EngineState::Stopped,
+            vpn: EngineState::Stopped,
+        }
     }
 }
 
 /// Produce a deterministic transition plan without performing system changes.
 /// Running and degraded engines count as present; the supervisor must health-check
 /// degraded engines before declaring the requested mode ready.
-pub fn plan_transition(current: EngineSnapshot, desired: DesiredEngines) -> Vec<EngineAction> {
+pub fn plan_transition(
+    current: EngineSnapshot,
+    desired: DesiredEngines,
+) -> Vec<EngineAction> {
     let mut actions = Vec::with_capacity(2);
-    let dpi_present = matches!(current.dpi, EngineState::Running | EngineState::Degraded);
-    let vpn_present = matches!(current.vpn, EngineState::Running | EngineState::Degraded);
+    let dpi_present = matches!(
+        current.dpi,
+        EngineState::Running | EngineState::Degraded
+    );
+    let vpn_present = matches!(
+        current.vpn,
+        EngineState::Running | EngineState::Degraded
+    );
 
     if desired.dpi && !dpi_present {
         actions.push(EngineAction::Start(EngineKind::FlowsealDpi));
@@ -104,31 +125,64 @@ mod tests {
 
     #[test]
     fn modes_map_to_expected_engines() {
-        assert_eq!(DesiredEngines::from(OperatingMode::DpiOnly), DesiredEngines { dpi: true, vpn: false });
-        assert_eq!(DesiredEngines::from(OperatingMode::DpiAndVpn), DesiredEngines { dpi: true, vpn: true });
-        assert_eq!(DesiredEngines::from(OperatingMode::VpnOnly), DesiredEngines { dpi: false, vpn: true });
+        assert_eq!(
+            DesiredEngines::from(OperatingMode::DpiOnly),
+            DesiredEngines {
+                dpi: true,
+                vpn: false
+            }
+        );
+        assert_eq!(
+            DesiredEngines::from(OperatingMode::DpiAndVpn),
+            DesiredEngines {
+                dpi: true,
+                vpn: true
+            }
+        );
+        assert_eq!(
+            DesiredEngines::from(OperatingMode::VpnOnly),
+            DesiredEngines {
+                dpi: false,
+                vpn: true
+            }
+        );
     }
 
     #[test]
     fn stopped_to_combined_starts_both_without_stopping() {
         assert_eq!(
-            plan_transition(EngineSnapshot::stopped(), DesiredEngines::from(OperatingMode::DpiAndVpn)),
-            vec![EngineAction::Start(EngineKind::FlowsealDpi), EngineAction::Start(EngineKind::MihomoVpn)]
+            plan_transition(
+                EngineSnapshot::stopped(),
+                DesiredEngines::from(OperatingMode::DpiAndVpn)
+            ),
+            vec![
+                EngineAction::Start(EngineKind::FlowsealDpi),
+                EngineAction::Start(EngineKind::MihomoVpn)
+            ]
         );
     }
 
     #[test]
     fn dpi_to_vpn_starts_replacement_before_stopping_current() {
-        let current = EngineSnapshot { dpi: EngineState::Running, vpn: EngineState::Stopped };
+        let current = EngineSnapshot {
+            dpi: EngineState::Running,
+            vpn: EngineState::Stopped,
+        };
         assert_eq!(
             plan_transition(current, DesiredEngines::from(OperatingMode::VpnOnly)),
-            vec![EngineAction::Start(EngineKind::MihomoVpn), EngineAction::Stop(EngineKind::FlowsealDpi)]
+            vec![
+                EngineAction::Start(EngineKind::MihomoVpn),
+                EngineAction::Stop(EngineKind::FlowsealDpi)
+            ]
         );
     }
 
     #[test]
     fn combined_to_dpi_stops_only_vpn() {
-        let current = EngineSnapshot { dpi: EngineState::Running, vpn: EngineState::Running };
+        let current = EngineSnapshot {
+            dpi: EngineState::Running,
+            vpn: EngineState::Running,
+        };
         assert_eq!(
             plan_transition(current, DesiredEngines::from(OperatingMode::DpiOnly)),
             vec![EngineAction::Stop(EngineKind::MihomoVpn)]
@@ -137,7 +191,10 @@ mod tests {
 
     #[test]
     fn degraded_engine_is_not_started_twice() {
-        let current = EngineSnapshot { dpi: EngineState::Degraded, vpn: EngineState::Stopped };
+        let current = EngineSnapshot {
+            dpi: EngineState::Degraded,
+            vpn: EngineState::Stopped,
+        };
         assert_eq!(
             plan_transition(current, DesiredEngines::from(OperatingMode::DpiOnly)),
             Vec::<EngineAction>::new()
@@ -146,7 +203,10 @@ mod tests {
 
     #[test]
     fn failed_engine_is_scheduled_for_start_when_desired() {
-        let current = EngineSnapshot { dpi: EngineState::Failed, vpn: EngineState::Stopped };
+        let current = EngineSnapshot {
+            dpi: EngineState::Failed,
+            vpn: EngineState::Stopped,
+        };
         assert_eq!(
             plan_transition(current, DesiredEngines::from(OperatingMode::DpiOnly)),
             vec![EngineAction::Start(EngineKind::FlowsealDpi)]
@@ -155,7 +215,10 @@ mod tests {
 
     #[test]
     fn stopping_engine_is_scheduled_for_stop_when_not_desired() {
-        let current = EngineSnapshot { dpi: EngineState::Stopped, vpn: EngineState::Stopping };
+        let current = EngineSnapshot {
+            dpi: EngineState::Stopped,
+            vpn: EngineState::Stopping,
+        };
         assert_eq!(
             plan_transition(current, DesiredEngines::from(OperatingMode::DpiOnly)),
             vec![EngineAction::Stop(EngineKind::MihomoVpn)]
@@ -164,7 +227,14 @@ mod tests {
 
     #[test]
     fn already_matching_mode_has_no_actions() {
-        let current = EngineSnapshot { dpi: EngineState::Running, vpn: EngineState::Running };
-        assert!(plan_transition(current, DesiredEngines::from(OperatingMode::DpiAndVpn)).is_empty());
+        let current = EngineSnapshot {
+            dpi: EngineState::Running,
+            vpn: EngineState::Running,
+        };
+        assert!(plan_transition(
+            current,
+            DesiredEngines::from(OperatingMode::DpiAndVpn)
+        )
+        .is_empty());
     }
 }
