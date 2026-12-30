@@ -1,3 +1,5 @@
+pub mod supervisor;
+
 //! KSZ Desktop orchestration primitives.
 //!
 //! This crate deliberately contains policy and contracts only. Platform-specific
