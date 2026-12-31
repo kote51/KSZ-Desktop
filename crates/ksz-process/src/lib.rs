@@ -12,6 +12,49 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+
+/// How a process became visible to KSZ. Discovery alone never grants stop rights.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessOwnership {
+    /// Spawned by this KSZ runtime and retained as a child handle.
+    Owned,
+    /// Existing process whose identity and supported control channel were verified.
+    AttachedVerified,
+    /// Discovered process that KSZ cannot safely claim or control.
+    Foreign,
+}
+
+/// Stop authorization is deliberately conservative by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopPermission {
+    /// Only a process launched and owned by this KSZ runtime may be stopped.
+    OwnedOnly,
+    /// Also allow stopping a verified attached instance after an explicit user action.
+    ExplicitlyAllowVerifiedAttached,
+}
+
+/// A process observation. This record is not proof of ownership by itself;
+/// the adapter must validate executable identity and retain the evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessRecord {
+    pub pid: u32,
+    pub executable: PathBuf,
+    pub ownership: ProcessOwnership,
+}
+
+impl ProcessRecord {
+    pub fn may_stop(&self, permission: StopPermission) -> bool {
+        match (self.ownership, permission) {
+            (ProcessOwnership::Owned, _) => true,
+            (
+                ProcessOwnership::AttachedVerified,
+                StopPermission::ExplicitlyAllowVerifiedAttached,
+            ) => true,
+            (ProcessOwnership::AttachedVerified | ProcessOwnership::Foreign, _) => false,
+        }
+    }
+}
+
 /// Immutable launch description. Arguments are passed directly to the process;
 /// they are never interpreted by a command shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
