@@ -75,33 +75,6 @@ fn write(level: &str, target: &str, message: &str) {
     let _ = file.flush();
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[test]
-    fn initialize_truncates_previous_session_and_appends_current_events() {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("ksz-log-test-{unique}"));
-        let path = dir.join("logs").join("ksz.log");
-        create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "OLD SESSION SECRET\n").unwrap();
-
-        let mut file = open_session_file(&path).unwrap();
-        writeln!(file, "new session").unwrap();
-        drop(file);
-        let contents = fs::read_to_string(&path).unwrap();
-        assert!(!contents.contains("OLD SESSION SECRET"));
-        assert!(contents.contains("new session"));
-        fs::remove_dir_all(dir).unwrap();
-    }
-}
-
 /// Bridge from the platform-neutral supervisor event stream to the single log file.
 pub struct EngineLogSink;
 
@@ -137,5 +110,32 @@ impl ksz_core::EngineEventSink for EngineLogSink {
         } else {
             error(target, &line);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn initialize_truncates_previous_session_and_appends_current_events() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ksz-log-test-{unique}"));
+        let path = dir.join("logs").join("ksz.log");
+        create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "OLD SESSION SECRET\n").unwrap();
+
+        let mut file = open_session_file(&path).unwrap();
+        writeln!(file, "new session").unwrap();
+        drop(file);
+        let contents = fs::read_to_string(&path).unwrap();
+        assert!(!contents.contains("OLD SESSION SECRET"));
+        assert!(contents.contains("new session"));
+        fs::remove_dir_all(dir).unwrap();
     }
 }
