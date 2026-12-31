@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ksz-core"]
+members = ["crates/ksz-core", "crates/ksz-process"]
 
 [workspace.package]
 edition = "2021"
