@@ -1,9 +1,9 @@
-pub mod supervisor;
-
 //! KSZ Desktop orchestration primitives.
 //!
 //! This crate deliberately contains policy and contracts only. Platform-specific
 //! process and network operations belong in backend adapters.
+
+pub mod supervisor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperatingMode {
