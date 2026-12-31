@@ -6,6 +6,29 @@
 pub mod supervisor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineOperation {
+    Start,
+    HealthCheck,
+    Stop,
+    RollbackStop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineEvent {
+    pub engine: EngineKind,
+    pub operation: EngineOperation,
+    pub success: bool,
+    pub state: EngineState,
+    pub duration_ms: u64,
+}
+
+/// Receives sanitized lifecycle events. Implementations must not log raw configs,
+/// credentials, command lines, or adapter error strings.
+pub trait EngineEventSink {
+    fn record(&mut self, event: EngineEvent);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperatingMode {
     DpiOnly,
     DpiAndVpn,
