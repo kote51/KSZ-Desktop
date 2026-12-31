@@ -77,7 +77,7 @@ KSZ Desktop is a Windows control application that lets the user independently op
 48. [ ] **Safe updater.** Download to a temporary location, verify authenticity and hash, stage the update, and switch only after validation. *Done when:* interrupted downloads leave the current installation usable.
 49. [ ] **Data-preserving upgrade.** Upgrade application binaries without overwriting user profiles, subscriptions, rules, or logs. *Done when:* upgrade tests preserve all user data.
 50. [ ] **Rollback.** Keep the previous known-good application version and restore it after a failed update or failed first launch. *Done when:* rollback is automatic only under defined failure conditions and is fully logged.
-51. [ ] **Release artifacts and provenance.** Produce versioned x64 binaries, checksums, build metadata, and signed artifacts where signing is configured. *Done when:* published files match CI artifacts and manifest hashes.
+51. [ ] **Release artifacts and provenance.** Produce versioned x64 binaries, a portable ZIP, checksums, build metadata, and signed artifacts where signing is configured. *Done when:* the ZIP extracts and launches on clean Windows 10/11 x64, preserves its data directory across app replacement, and published files match CI artifacts and manifest hashes. See [PORTABLE.md](PORTABLE.md) for the package contract.
 
 ## Phase 7 — Installer and uninstaller (7 deliverables)
 
@@ -111,6 +111,6 @@ A release is not considered ready merely because Rust unit tests pass.
 
 Implemented in the repository: Rust workspace, operating-mode model, adapter contract, transition supervisor with rollback tests, safe child-process launch primitive, conservative process ownership/stop policy, read-only Flowseal on-disk installation probe in `ksz-platform`, Windows query-only process identity inspection/revalidation (PID + OS creation time + canonical image path), ADR documentation, and Windows/Ubuntu CI workflow.
 
-Not implemented yet: Windows service inspection, executable file identity/signature verification, Windows Job Object containment, production Flowseal and Mihomo adapters, network transaction engine, desktop GUI, profile/subscription UI, update system, installer, public portal, signed release packaging, and real traffic integration tests.
+Not implemented yet: Windows service inspection, executable file identity/signature verification, Windows Job Object containment, production Flowseal and Mihomo adapters, network transaction engine, desktop GUI, profile/subscription UI, portable ZIP build and verification, update system, installer, public portal, signed release packaging, and real traffic integration tests.
 
 The roadmap is a plan, not a claim that the unchecked deliverables already exist. Update checkboxes only after code and validation evidence are present.
