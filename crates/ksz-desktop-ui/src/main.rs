@@ -291,6 +291,9 @@ fn log_path() -> Result<std::path::PathBuf, String> {
 }
 
 fn main() {
+    // The supervisor will pass this sink to engine adapters when runtime controls are wired.
+    let _engine_event_sink = logging::EngineLogSink;
+
     match log_path().and_then(|path| logging::initialize(&path).map(|_| path)) {
         Ok(path) => {
             logging::info("app", &format!("startup; log file: {}", path.display()));
