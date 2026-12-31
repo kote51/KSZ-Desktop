@@ -429,7 +429,10 @@ fn main() {
     if let Err(error) = logging::initialize(&app_log_path) {
         eprintln!("KSZ Desktop: cannot initialize diagnostics log: {error}");
     } else {
-        logging::info("app", &format!("startup; log file: {}", app_log_path.display()));
+        logging::info(
+            "app",
+            &format!("startup; log file: {}", app_log_path.display()),
+        );
         logging::debug("app", "verbose diagnostic logging enabled");
     }
 
