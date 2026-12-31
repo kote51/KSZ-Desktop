@@ -1,9 +1,9 @@
 use crate::{
-    plan_transition, DesiredEngines, EngineAction, EngineAdapter, EngineKind, EngineSnapshot,
-    EngineEvent, EngineEventSink, EngineOperation, OperatingMode,
+    plan_transition, DesiredEngines, EngineAction, EngineAdapter, EngineEvent, EngineEventSink,
+    EngineKind, EngineOperation, EngineSnapshot, OperatingMode,
 };
-use std::time::Instant;
 use std::fmt;
+use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransitionReport {
@@ -398,7 +398,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            events.0.iter().map(|event| event.operation).collect::<Vec<_>>(),
+            events
+                .0
+                .iter()
+                .map(|event| event.operation)
+                .collect::<Vec<_>>(),
             vec![
                 crate::EngineOperation::Start,
                 crate::EngineOperation::HealthCheck,
