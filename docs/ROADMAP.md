@@ -109,8 +109,8 @@ A release is not considered ready merely because Rust unit tests pass.
 
 ## Current implementation snapshot
 
-Implemented in the repository: Rust workspace, operating-mode model, adapter contract, transition supervisor with rollback tests, safe child-process launch primitive, conservative process ownership/stop policy, read-only Flowseal on-disk installation probe in `ksz-platform`, ADR documentation, and Windows/Ubuntu CI workflow.
+Implemented in the repository: Rust workspace, operating-mode model, adapter contract, transition supervisor with rollback tests, safe child-process launch primitive, conservative process ownership/stop policy, read-only Flowseal on-disk installation probe in `ksz-platform`, Windows query-only process identity inspection/revalidation (PID + OS creation time + canonical image path), ADR documentation, and Windows/Ubuntu CI workflow.
 
-Not implemented yet: Windows process/service inspection, executable signature and PID-identity verification, Windows Job Object containment, production Flowseal and Mihomo adapters, network transaction engine, desktop GUI, profile/subscription UI, update system, installer, public portal, signed release packaging, and real traffic integration tests.
+Not implemented yet: Windows service inspection, executable file identity/signature verification, Windows Job Object containment, production Flowseal and Mihomo adapters, network transaction engine, desktop GUI, profile/subscription UI, update system, installer, public portal, signed release packaging, and real traffic integration tests.
 
 The roadmap is a plan, not a claim that the unchecked deliverables already exist. Update checkboxes only after code and validation evidence are present.

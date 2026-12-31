@@ -12,6 +12,9 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+pub mod windows_process;
+
 /// How a process became visible to KSZ. Discovery alone never grants stop rights.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessOwnership {

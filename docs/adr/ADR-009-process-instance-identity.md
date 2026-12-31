@@ -30,12 +30,19 @@ separate verified control contract and explicit authorization where applicable.
 
 ## Consequences
 
-- The platform-neutral process crate now provides a typed identity value and
+- The platform-neutral process crate provides a typed identity value and
   exact-match predicate.
-- Unit tests cover PID reuse and executable-image mismatch.
-- Actual Windows handle acquisition, access-right minimization, revalidation
-  immediately before control, signature verification, and service ownership
-  detection remain platform-adapter work.
+- The Windows-only adapter opens processes with
+  `PROCESS_QUERY_LIMITED_INFORMATION`, reads creation time with
+  `GetProcessTimes`, reads the image path with
+  `QueryFullProcessImageNameW`, canonicalizes it, and closes its query handle
+  without changing the target process.
+- `revalidate_process_identity` reopens the PID and compares fresh evidence;
+  callers must treat errors and mismatches as a hard stop.
+- Unit tests cover PID reuse and executable-image mismatch. Windows CI compiles
+  the adapter; live-process integration tests are still required.
+- File identity/signature verification and service ownership detection remain
+  platform-adapter work.
 - Flowseal service/standalone classification is still read-only and must not
   imply that KSZ owns or may stop a service-managed process.
 
