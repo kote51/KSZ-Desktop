@@ -1,6 +1,6 @@
 # KSZ Desktop portable package contract
 
-**Status:** specification only. No desktop executable or portable archive is produced yet.
+**Status:** Windows x64 UI-preview packaging workflow is implemented; its first successful run and artifact verification are still pending. This is not a production VPN release.
 
 ## User-facing target
 
@@ -42,16 +42,14 @@ The exact runtime and asset files are determined by the selected GUI technology 
 
 ## Build and verification contract
 
-A portable release workflow must:
+The initial preview workflow (`.github/workflows/windows-preview.yml`) currently:
 
-1. Build the Windows x64 application in CI from a recorded commit.
-2. Stage only required runtime, assets, and explicitly approved engine binaries.
-3. Exclude developer files, caches, temporary configs, credentials, and CI secrets.
-4. Include this user guide and build metadata (version, commit, build time, architecture).
-5. Create a versioned ZIP and a SHA-256 checksum.
-6. Test extraction into a path containing spaces and first launch from a non-admin account.
-7. Verify that data survives replacing the application files with a newer build.
-8. Confirm that extraction and launch do not install drivers/services or alter network settings.
+- Builds the Windows x64 preview executable in CI from the triggering commit.
+- Stages the executable, `portable.flag`, a clear preview-only README, build metadata (version, commit, UTC build time, architecture), and reserved empty data directories.
+- Creates a versioned ZIP and SHA-256 checksum; uploads both as a 14-day Actions artifact.
+- Tests ZIP extraction into a path containing spaces and checks the expected package contents.
+
+Still outstanding before calling this a verified portable release: first successful workflow run and artifact inspection, non-admin launch testing, data-preservation testing across upgrades, and a user-machine smoke test. The preview does not yet implement portable data persistence.
 
 ## Preview stages
 
