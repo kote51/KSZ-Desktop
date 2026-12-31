@@ -2,7 +2,7 @@
 
 A Windows 10/11 x64 desktop controller for independent DPI and VPN engines.
 
-> **Development status:** early preview shell. A native Windows window now exists in source, but it is not yet a packaged portable release and does not start or stop network engines. Production Flowseal/Mihomo adapters, installer, updater, and public download portal are not available.
+> **Development status:** interactive preview shell. The native Windows window now has working section navigation for Overview, Profiles, Subscriptions, Diagnostics, and Settings. The Diagnostics screen can open the active log directory. The preview still does not start or stop network engines, import configurations, or change Windows network state.
 
 ## Planned operating modes
 
@@ -18,14 +18,16 @@ Mihomo Core is the first planned native VPN backend. Third-party clients will be
 - Engine adapter contract and transition supervisor with rollback tests.
 - Safe child-process launch primitive and conservative process ownership policy.
 - Read-only Flowseal installation probe and Windows process identity inspection.
-- Initial Win32 preview window showing the three planned modes and explicit unavailable-engine status.
+- Native Win32 preview with functional navigation across five sections.
+- Diagnostics screen with a working action to open the single-file log directory.
+- Session logger truncates the previous log at startup; diagnostic engine-event sink is ready for supervisor integration.
 - Windows and Ubuntu CI for formatting, tests, and Clippy.
 
-The preview window is informational only: mode rows are not operational controls, and it makes no network or process changes.
+The preview's mode cards and profile/subscription/settings descriptions are informational. Engine adapters, persistent profile storage, subscription parsers, and actual mode controls are not yet connected.
 
 ## Roadmap
 
-The product roadmap contains **64 deliverables across 8 phases**, each with a completion criterion. See [docs/ROADMAP.md](docs/ROADMAP.md) for statuses and [docs/PORTABLE.md](docs/PORTABLE.md) for the first ZIP package contract.
+The product roadmap contains **64 deliverables across 8 phases**, each with a completion criterion. See [docs/ROADMAP.md](docs/ROADMAP.md) for statuses and [docs/PORTABLE.md](docs/PORTABLE.md) for the ZIP package contract.
 
 ## Safety principles
 
@@ -38,4 +40,4 @@ The product roadmap contains **64 deliverables across 8 phases**, each with a co
 
 ## Current release state
 
-No portable ZIP, production release, installer, update service, or public portal exists yet. CI success verifies source compilation and tests; it does not prove real network operation.
+A Windows x64 preview ZIP is produced by CI. It is not a production VPN client, installer, updater, or public release. CI success verifies source compilation and packaging, not real network operation or interactive desktop usability on every supported Windows system.
