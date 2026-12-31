@@ -96,6 +96,8 @@ mod windows_app {
         fn PostQuitMessage(exit_code: i32);
         fn GetDlgCtrlID(hwnd: Handle) -> i32;
         fn SendMessageW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
+    }
+
     #[link(name = "gdi32")]
     unsafe extern "system" {
         fn SetTextColor(dc: Handle, color: u32) -> u32;
@@ -107,8 +109,6 @@ mod windows_app {
             pitch_and_family: u32, face: *const u16,
         ) -> Handle;
         fn CreateSolidBrush(color: u32) -> Handle;
-    }
-
     }
 
     #[link(name = "kernel32")]
