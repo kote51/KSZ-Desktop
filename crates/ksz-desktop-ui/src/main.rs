@@ -294,8 +294,7 @@ fn main() {
     match log_path().and_then(|path| logging::initialize(&path).map(|_| path)) {
         Ok(path) => {
             logging::info("app", &format!("startup; log file: {}", path.display()));
-            #[cfg(debug_assertions)]
-            logging::debug("app", "debug build; verbose diagnostic logging enabled");
+            logging::debug("app", "verbose diagnostic logging enabled");
         }
         Err(error) => eprintln!("KSZ Desktop: cannot initialize diagnostics log: {error}"),
     }
