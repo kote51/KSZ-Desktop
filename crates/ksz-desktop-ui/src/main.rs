@@ -21,8 +21,12 @@ mod windows_app {
     const SS_CENTER: u32 = 0x0001;
     const CW_USEDEFAULT: i32 = 0x8000_0000u32 as i32;
     const WM_DESTROY: u32 = 0x0002;
+    const WM_COMMAND: u32 = 0x0111;
     const WM_CTLCOLORSTATIC: u32 = 0x0138;
     const SW_SHOW: i32 = 5;
+    const SW_HIDE: i32 = 0;
+    const BS_PUSHBUTTON: u32 = 0x0000;
+    const WS_TABSTOP: u32 = 0x0001_0000;
     const FW_NORMAL: i32 = 400;
     const FW_SEMIBOLD: i32 = 600;
     const FW_BOLD: i32 = 700;
@@ -45,6 +49,12 @@ mod windows_app {
     static mut FONT_HEADING: Handle = null_mut();
     static mut FONT_BODY: Handle = null_mut();
     static mut FONT_SMALL: Handle = null_mut();
+    static mut PAGE_OVERVIEW: Handle = null_mut();
+    static mut PAGE_PROFILES: Handle = null_mut();
+    static mut PAGE_SUBSCRIPTIONS: Handle = null_mut();
+    static mut PAGE_DIAGNOSTICS: Handle = null_mut();
+    static mut PAGE_SETTINGS: Handle = null_mut();
+    static mut LOG_DIR_PTR: *const u16 = null();
 
     #[repr(C)]
     struct Point {
@@ -94,6 +104,7 @@ mod windows_app {
         fn TranslateMessage(message: *const Message) -> i32;
         fn DispatchMessageW(message: *const Message) -> LResult;
         fn PostQuitMessage(exit_code: i32);
+        fn ShowWindow(hwnd: Handle, command: i32) -> i32;
         fn GetDlgCtrlID(hwnd: Handle) -> i32;
         fn SendMessageW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
     }
@@ -116,6 +127,12 @@ mod windows_app {
         fn GetModuleHandleW(module_name: *const u16) -> Handle;
     }
 
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(hwnd: Handle, operation: *const u16, file: *const u16,
+            parameters: *const u16, directory: *const u16, show_command: i32) -> Handle;
+    }
+
     fn wide(value: &str) -> Vec<u16> {
         value.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -124,7 +141,7 @@ mod windows_app {
         unsafe {
             match id {
                 1..=9 | 100 => (COLOR_MUTED, COLOR_SIDEBAR, BRUSH_SIDEBAR),
-                101..=105 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
+                101..=105 | 110..=114 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
                 106..=107 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 20..=22 => (COLOR_ACCENT, COLOR_PANEL, BRUSH_PANEL),
                 30..=32 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
@@ -149,12 +166,80 @@ mod windows_app {
                 SetBkColor(w_param as Handle, background);
                 brush as LResult
             }
+            WM_COMMAND => {
+                match (w_param & 0xffff) as i32 {
+                    300 => show_page(0),
+                    301 => show_page(1),
+                    302 => show_page(2),
+                    303 => show_page(3),
+                    304 => show_page(4),
+                    400 => open_log_folder(),
+                    _ => {}
+                }
+                0
+            }
             WM_DESTROY => {
                 logging::info("ui", "main window closed");
                 PostQuitMessage(0);
                 0
             }
             _ => DefWindowProcW(hwnd, message, w_param, l_param),
+        }
+    }
+
+    unsafe fn show_page(page: usize) {
+        let pages = [
+            PAGE_OVERVIEW, PAGE_PROFILES, PAGE_SUBSCRIPTIONS,
+            PAGE_DIAGNOSTICS, PAGE_SETTINGS,
+        ];
+        for (index, handle) in pages.into_iter().enumerate() {
+            if !handle.is_null() {
+                ShowWindow(handle, if index == page { SW_SHOW } else { SW_HIDE });
+            }
+        }
+        logging::debug("ui", &format!("navigation page={page}"));
+    }
+
+    unsafe fn add_button(
+        instance: Handle, parent: Handle, id: i32, value: &str,
+        x: i32, y: i32, width: i32, height: i32, font: Handle,
+    ) {
+        let class = wide("BUTTON");
+        let text = wide(value);
+        let control = CreateWindowExW(
+            0, class.as_ptr(), text.as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            x, y, width, height, parent, id as usize as Handle, instance, null_mut(),
+        );
+        if !control.is_null() && !font.is_null() {
+            SendMessageW(control, 0x0030, font as usize, 1);
+        }
+    }
+
+    unsafe fn create_page(instance: Handle, parent: Handle, id: i32, visible: bool) -> Handle {
+        let class = wide("STATIC");
+        let title = wide("");
+        CreateWindowExW(
+            0, class.as_ptr(), title.as_ptr(),
+            WS_CHILD | if visible { WS_VISIBLE } else { 0 },
+            260, 155, 820, 555, parent, id as usize as Handle,
+            instance, null_mut(),
+        )
+    }
+
+    unsafe fn open_log_folder() {
+        let operation = wide("open");
+        let directory = std::ptr::addr_of!(LOG_DIR_PTR).read();
+        if directory.is_null() {
+            logging::error("ui", "log directory path is unavailable");
+            return;
+        }
+        let result = ShellExecuteW(null_mut(), operation.as_ptr(), directory,
+            null(), null(), SW_SHOW);
+        if (result as usize) <= 32 {
+            logging::error("ui", "failed to open diagnostics folder");
+        } else {
+            logging::info("ui", "opened diagnostics folder");
         }
     }
 
@@ -214,48 +299,79 @@ mod windows_app {
                 return Err("Не удалось создать окно KSZ Desktop".into());
             }
 
-            // Background surfaces are static controls; text is layered above them.
-            add_text(instance, hwnd, 100, "", 0, 0, 245, 740, null_mut(), false);
-            add_text(instance, hwnd, 101, "", 260, 238, 250, 140, null_mut(), false);
-            add_text(instance, hwnd, 102, "", 520, 238, 250, 140, null_mut(), false);
-            add_text(instance, hwnd, 103, "", 780, 238, 250, 140, null_mut(), false);
-            add_text(instance, hwnd, 104, "", 260, 434, 370, 140, null_mut(), false);
-            add_text(instance, hwnd, 105, "", 645, 434, 385, 140, null_mut(), false);
-            add_text(instance, hwnd, 106, "", 260, 598, 770, 88, null_mut(), false);
-
-            // Sidebar
+            // Persistent navigation rail.
             add_text(instance, hwnd, 1, "K  K S Z", 26, 28, 205, 48, FONT_TITLE, false);
             add_text(instance, hwnd, 2, "DESKTOP CONTROL", 29, 77, 190, 24, FONT_SMALL, false);
-            add_text(instance, hwnd, 3, "ОБЗОР", 30, 151, 190, 30, FONT_BODY, false);
-            add_text(instance, hwnd, 4, "ПРОФИЛИ", 30, 205, 190, 30, FONT_BODY, false);
-            add_text(instance, hwnd, 5, "ПОДПИСКИ", 30, 259, 190, 30, FONT_BODY, false);
-            add_text(instance, hwnd, 6, "ДИАГНОСТИКА", 30, 313, 190, 30, FONT_BODY, false);
-            add_text(instance, hwnd, 7, "НАСТРОЙКИ", 30, 367, 190, 30, FONT_BODY, false);
+            add_button(instance, hwnd, 300, "Обзор", 22, 145, 205, 38, FONT_BODY);
+            add_button(instance, hwnd, 301, "Профили", 22, 193, 205, 38, FONT_BODY);
+            add_button(instance, hwnd, 302, "Подписки", 22, 241, 205, 38, FONT_BODY);
+            add_button(instance, hwnd, 303, "Диагностика", 22, 289, 205, 38, FONT_BODY);
+            add_button(instance, hwnd, 304, "Настройки", 22, 337, 205, 38, FONT_BODY);
             add_text(instance, hwnd, 8, "СИСТЕМА", 30, 610, 190, 22, FONT_SMALL, false);
             add_text(instance, hwnd, 9, "Windows 10 / 11 · x64", 30, 640, 190, 26, FONT_SMALL, false);
 
-            // Main header
-            add_text(instance, hwnd, 20, "ПАНЕЛЬ УПРАВЛЕНИЯ", 270, 34, 570, 34, FONT_SMALL, false);
-            add_text(instance, hwnd, 21, "Добро пожаловать в KSZ", 270, 65, 690, 48, FONT_TITLE, false);
-            add_text(instance, hwnd, 22, "Раздельное управление DPI и VPN — в одном окне", 272, 119, 720, 28, FONT_BODY, false);
+            // Shared page header.
+            add_text(instance, hwnd, 20, "KSZ DESKTOP  /  CONTROL CENTER", 270, 34, 650, 28, FONT_SMALL, false);
+            add_text(instance, hwnd, 21, "Управление подключением", 270, 65, 690, 48, FONT_TITLE, false);
+            add_text(instance, hwnd, 22, "DPI и VPN работают независимо — режим выбирается под задачу.", 272, 119, 760, 28, FONT_BODY, false);
 
-            // Mode cards
-            add_text(instance, hwnd, 30, "РЕЖИМЫ РАБОТЫ", 270, 180, 400, 32, FONT_HEADING, false);
-            add_text(instance, hwnd, 31, "Выбор режима появится после подключения движков.", 270, 213, 720, 25, FONT_SMALL, false);
-            add_text(instance, hwnd, 32, "DPI ONLY\nFlowseal DPI\nТолько обход DPI", 270, 254, 245, 112, FONT_BODY, false);
-            add_text(instance, hwnd, 40, "DPI + VPN\nFlowseal + Mihomo\nСовместная работа двух движков", 530, 254, 245, 112, FONT_BODY, false);
-            add_text(instance, hwnd, 42, "VPN ONLY\nMihomo VPN\nБез запуска Flowseal", 790, 254, 245, 112, FONT_BODY, false);
+            // Each section is a separate page; only the selected page is visible.
+            PAGE_OVERVIEW = create_page(instance, hwnd, 110, true);
+            PAGE_PROFILES = create_page(instance, hwnd, 111, false);
+            PAGE_SUBSCRIPTIONS = create_page(instance, hwnd, 112, false);
+            PAGE_DIAGNOSTICS = create_page(instance, hwnd, 113, false);
+            PAGE_SETTINGS = create_page(instance, hwnd, 114, false);
 
-            // Engine status
-            add_text(instance, hwnd, 30, "СОСТОЯНИЕ ДВИЖКОВ", 270, 405, 430, 32, FONT_HEADING, false);
-            add_text(instance, hwnd, 40, "FLOWSEAL DPI\nОбнаружение установки: доступно\nЗапуск и остановка: пока не подключены", 270, 450, 365, 116, FONT_BODY, false);
-            add_text(instance, hwnd, 41, "MIHOMO VPN\nДвижок: ещё не подключён\nПодключение и управление: в разработке", 655, 450, 380, 116, FONT_BODY, false);
+            // Overview page.
+            add_text(instance, PAGE_OVERVIEW, 120, "ОБЗОР СИСТЕМЫ", 20, 18, 600, 34, FONT_HEADING, false);
+            add_text(instance, PAGE_OVERVIEW, 121, "РЕЖИМЫ РАБОТЫ", 20, 66, 400, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_OVERVIEW, 122, "DPI ONLY\nFlowseal DPI\nТолько обход DPI", 20, 105, 240, 112, FONT_BODY, false);
+            add_text(instance, PAGE_OVERVIEW, 123, "DPI + VPN\nFlowseal + Mihomo\nСовместная работа двух движков", 280, 105, 240, 112, FONT_BODY, false);
+            add_text(instance, PAGE_OVERVIEW, 124, "VPN ONLY\nMihomo VPN\nБез запуска Flowseal", 540, 105, 240, 112, FONT_BODY, false);
+            add_text(instance, PAGE_OVERVIEW, 125, "СОСТОЯНИЕ ДВИЖКОВ", 20, 250, 430, 30, FONT_HEADING, false);
+            add_text(instance, PAGE_OVERVIEW, 126, "FLOWSEAL DPI\nУстановка: обнаружение доступно\nУправление: адаптер ещё не подключён", 20, 294, 360, 112, FONT_BODY, false);
+            add_text(instance, PAGE_OVERVIEW, 127, "MIHOMO VPN\nДвижок: не подключён\nУправление: в разработке", 400, 294, 360, 112, FONT_BODY, false);
+            add_text(instance, PAGE_OVERVIEW, 128, "Сейчас приложение работает в режиме предварительного просмотра. Сетевые настройки и сторонние процессы не изменяются.", 20, 440, 760, 54, FONT_SMALL, false);
 
-            // Diagnostics strip and honest preview state
-            add_text(instance, hwnd, 50, "ДИАГНОСТИКА", 270, 610, 250, 30, FONT_HEADING, false);
-            add_text(instance, hwnd, 51, "Единый ksz.log · перезапись при запуске · DEBUG доступен в debug-сборке", 270, 646, 740, 30, FONT_SMALL, false);
-            add_text(instance, hwnd, 60, "ПРЕДПРОСМОТР 0.1.0  ·  СЕТЕВЫЕ ДЕЙСТВИЯ ОТКЛЮЧЕНЫ", 270, 704, 740, 26, FONT_SMALL, false);
+            // Profiles page.
+            add_text(instance, PAGE_PROFILES, 130, "ПРОФИЛИ", 20, 18, 600, 34, FONT_HEADING, false);
+            add_text(instance, PAGE_PROFILES, 131, "Здесь будут храниться конфигурации DPI и VPN.", 20, 72, 700, 30, FONT_BODY, false);
+            add_text(instance, PAGE_PROFILES, 132, "ХРАНИЛИЩЕ ПРОФИЛЕЙ", 20, 140, 400, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_PROFILES, 133, "Менеджер профилей ещё не подключён. Импорт, редактирование, выбор и удаление появятся после реализации постоянного хранилища.", 20, 182, 740, 78, FONT_BODY, false);
+            add_text(instance, PAGE_PROFILES, 134, "Пользовательские файлы не затрагиваются этой preview-сборкой.", 20, 290, 740, 28, FONT_SMALL, false);
 
+            // Subscriptions page.
+            add_text(instance, PAGE_SUBSCRIPTIONS, 140, "ПОДПИСКИ И ИМПОРТ", 20, 18, 600, 34, FONT_HEADING, false);
+            add_text(instance, PAGE_SUBSCRIPTIONS, 141, "Единая точка добавления VPN-ссылок и подписок.", 20, 72, 700, 30, FONT_BODY, false);
+            add_text(instance, PAGE_SUBSCRIPTIONS, 142, "ПОДДЕРЖИВАЕМЫЕ ФОРМАТЫ", 20, 140, 400, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_SUBSCRIPTIONS, 143, "Парсеры ссылок и загрузчик подписок ещё не подключены. До их готовности приложение не принимает URL и не пытается обновлять конфигурации.", 20, 182, 740, 78, FONT_BODY, false);
+            add_text(instance, PAGE_SUBSCRIPTIONS, 144, "При ошибке обновления будущая версия сохранит последнюю рабочую конфигурацию.", 20, 290, 740, 28, FONT_SMALL, false);
+
+            // Diagnostics page: real action opens the active log directory.
+            add_text(instance, PAGE_DIAGNOSTICS, 150, "ДИАГНОСТИКА", 20, 18, 600, 34, FONT_HEADING, false);
+            add_text(instance, PAGE_DIAGNOSTICS, 151, "Один файл ksz.log. При каждом запуске предыдущая сессия перезаписывается.", 20, 72, 760, 48, FONT_BODY, false);
+            let log_dir = log_path.parent().unwrap_or(log_path);
+            let log_dir_text = format!("Папка: {}", log_dir.display());
+            add_text(instance, PAGE_DIAGNOSTICS, 152, &log_dir_text, 20, 140, 760, 54, FONT_SMALL, false);
+            add_button(instance, PAGE_DIAGNOSTICS, 400, "Открыть папку логов", 20, 210, 230, 42, FONT_BODY);
+            add_text(instance, PAGE_DIAGNOSTICS, 153, "DEBUG: автоматически в debug-сборке; в Release включается переменной KSZ_DEBUG=1.", 20, 285, 760, 54, FONT_SMALL, false);
+            add_text(instance, PAGE_DIAGNOSTICS, 154, "Секреты, ключи и содержимое конфигураций не должны попадать в журнал.", 20, 355, 760, 40, FONT_SMALL, false);
+
+            // Settings page.
+            add_text(instance, PAGE_SETTINGS, 160, "НАСТРОЙКИ", 20, 18, 600, 34, FONT_HEADING, false);
+            add_text(instance, PAGE_SETTINGS, 161, "Параметры приложения", 20, 72, 700, 30, FONT_BODY, false);
+            add_text(instance, PAGE_SETTINGS, 162, "ТЕМА", 20, 140, 300, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_SETTINGS, 163, "Тёмная тема KSZ активна. Переключатель светлой темы будет добавлен отдельно.", 20, 180, 740, 42, FONT_BODY, false);
+            add_text(instance, PAGE_SETTINGS, 164, "РЕСУРСЫ", 20, 250, 300, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_SETTINGS, 165, "Режим экономии ресурсов, ограничение фоновых проверок и отключение анимации — в плане реализации.", 20, 290, 740, 56, FONT_BODY, false);
+            add_text(instance, PAGE_SETTINGS, 166, "СЕТЕВАЯ БЕЗОПАСНОСТЬ", 20, 390, 400, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_SETTINGS, 167, "Эта сборка не запускает движки и не меняет маршруты, DNS, прокси или службы Windows.", 20, 430, 740, 50, FONT_BODY, false);
+
+            // Keep the log directory path alive for the ShellExecute action.
+            let log_dir_wide = wide(log_dir.to_string_lossy().as_ref()).into_boxed_slice();
+            LOG_DIR_PTR = Box::into_raw(log_dir_wide) as *const u16;
+
+            show_page(0);
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
 
@@ -315,7 +431,7 @@ fn main() {
     }));
 
     #[cfg(windows)]
-    if let Err(error) = windows_app::run() {
+    if let Err(error) = windows_app::run(log_path().unwrap_or_default().as_path()) {
         logging::error("app", &format!("startup/runtime error: {error}"));
         eprintln!("KSZ Desktop: {error}");
         std::process::exit(1);
