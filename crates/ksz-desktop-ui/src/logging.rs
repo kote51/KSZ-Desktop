@@ -12,20 +12,11 @@ static PATH: OnceLock<PathBuf> = OnceLock::new();
 pub fn initialize(path: &Path) -> Result<(), String> {
     let parent = path.parent().ok_or_else(|| "log path has no parent directory".to_string())?;
     create_dir_all(parent).map_err(|e| format!("create log directory: {e}"))?;
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(path)
-        .map_err(|e| format!("open log file: {e}"))?;
+    let file = open_session_file(path)?;
     PATH.set(path.to_path_buf()).map_err(|_| "logger is already initialized".to_string())?;
     FILE.set(Mutex::new(file)).map_err(|_| "logger is already initialized".to_string())?;
     info("logger", "diagnostics session started; previous log contents replaced");
     Ok(())
-}
-
-pub fn path() -> Option<&'static Path> {
-    PATH.get().map(PathBuf::as_path)
 }
 
 pub fn info(target: &str, message: &str) {
@@ -39,6 +30,15 @@ pub fn error(target: &str, message: &str) {
 #[cfg(debug_assertions)]
 pub fn debug(target: &str, message: &str) {
     write("DEBUG", target, message);
+}
+
+fn open_session_file(path: &Path) -> Result<File, String> {
+    OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| format!("open log file: {e}"))
 }
 
 fn write(level: &str, target: &str, message: &str) {
@@ -68,7 +68,7 @@ mod tests {
         create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "OLD SESSION SECRET\n").unwrap();
 
-        let mut file = OpenOptions::new().write(true).truncate(true).open(&path).unwrap();
+        let mut file = open_session_file(&path).unwrap();
         writeln!(file, "new session").unwrap();
         drop(file);
         let contents = fs::read_to_string(&path).unwrap();
