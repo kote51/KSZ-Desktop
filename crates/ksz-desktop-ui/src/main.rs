@@ -105,7 +105,6 @@ mod windows_app {
         fn TranslateMessage(message: *const Message) -> i32;
         fn DispatchMessageW(message: *const Message) -> LResult;
         fn PostQuitMessage(exit_code: i32);
-        fn ShowWindow(hwnd: Handle, command: i32) -> i32;
         fn GetDlgCtrlID(hwnd: Handle) -> i32;
         fn SendMessageW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
     }
