@@ -93,6 +93,7 @@ impl ProcessSpec {
 
 /// Owned handle to a child process. Dropping this value does not terminate the
 /// child; callers must explicitly stop it and retain ownership until confirmed.
+#[derive(Debug)]
 pub struct ManagedProcess {
     child: Child,
 }
