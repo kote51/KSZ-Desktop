@@ -19,3 +19,10 @@ The runtime supervisor must execute each operation with a timeout, record the ob
 - Flowseal adapter: detect existing installation and distinguish service-owned from standalone process instances. Never remove WinDivert services/drivers as a routine mode switch.
 - Mihomo adapter: own or attach to a verified Mihomo Core instance, use an authenticated local controller, and keep controller secrets out of logs and command-line arguments where possible.
 - Third-party GUI adapters: allowed only after their actual IPC/API/CLI contract is verified.
+
+
+## Current platform probe
+
+The `ksz-platform` crate currently provides a read-only Flowseal filesystem probe. It can identify a supported `winws2.exe` layout and report optional WinDivert files and conventional data directories. It does not determine whether a driver or service is installed/running, enumerate processes, establish process ownership, or start/stop Flowseal. File presence is not treated as proof of service state or process ownership.
+
+The probe performs no writes and does not change strategies, hostlists, services, drivers, routes, DNS, or proxy settings. Its tests use temporary directories and verify that existing user data remains untouched.
