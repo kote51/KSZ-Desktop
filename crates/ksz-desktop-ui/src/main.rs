@@ -70,12 +70,7 @@ mod windows_app {
             instance: Handle,
             param: *mut c_void,
         ) -> Handle;
-        fn DefWindowProcW(
-            hwnd: Handle,
-            message: u32,
-            w_param: WParam,
-            l_param: LParam,
-        ) -> LResult;
+        fn DefWindowProcW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
         fn ShowWindow(hwnd: Handle, command: i32) -> i32;
         fn UpdateWindow(hwnd: Handle) -> i32;
         fn GetMessageW(message: *mut Message, hwnd: Handle, min: u32, max: u32) -> i32;
