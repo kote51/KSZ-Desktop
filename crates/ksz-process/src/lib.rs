@@ -118,9 +118,9 @@ impl ManagedProcess {
             if Instant::now() >= deadline {
                 return Ok(None);
             }
-            thread::sleep(Duration::from_millis(20).min(
-                deadline.saturating_duration_since(Instant::now()),
-            ));
+            thread::sleep(
+                Duration::from_millis(20).min(deadline.saturating_duration_since(Instant::now())),
+            );
         }
     }
 
