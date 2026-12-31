@@ -50,9 +50,12 @@ impl FlowsealProbe {
         }
 
         let canonical_root = fs::canonicalize(root)?;
-        let executable = [canonical_root.join("winws2.exe"), canonical_root.join("bin").join("winws2.exe")]
-            .into_iter()
-            .find(|candidate| candidate.is_file());
+        let executable = [
+            canonical_root.join("winws2.exe"),
+            canonical_root.join("bin").join("winws2.exe"),
+        ]
+        .into_iter()
+        .find(|candidate| candidate.is_file());
 
         let Some(executable) = executable else {
             return Ok(None);
@@ -60,14 +63,8 @@ impl FlowsealProbe {
         let executable = fs::canonicalize(executable)?;
         let executable_size = fs::metadata(&executable)?.len();
 
-        let windivert_driver = find_file(
-            &canonical_root,
-            &["WinDivert64.sys", "WinDivert.sys"],
-        )?;
-        let windivert_library = find_file(
-            &canonical_root,
-            &["WinDivert.dll", "WinDivert64.dll"],
-        )?;
+        let windivert_driver = find_file(&canonical_root, &["WinDivert64.sys", "WinDivert.sys"])?;
+        let windivert_library = find_file(&canonical_root, &["WinDivert.dll", "WinDivert64.dll"])?;
 
         let mut data_directories = Vec::new();
         for name in ["lists", "strategies", "files"] {
@@ -160,7 +157,10 @@ mod tests {
             .unwrap()
             .expect("installation should be detected");
 
-        assert_eq!(installation.executable_size, b"test executable".len() as u64);
+        assert_eq!(
+            installation.executable_size,
+            b"test executable".len() as u64
+        );
         assert!(installation.windivert_driver.is_some());
         assert_eq!(installation.data_directories.len(), 1);
         assert!(lists.join("user-hosts.txt").exists());
