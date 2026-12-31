@@ -99,3 +99,41 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// Bridge from the platform-neutral supervisor event stream to the single log file.
+pub struct EngineLogSink;
+
+impl ksz_core::EngineEventSink for EngineLogSink {
+    fn record(&mut self, event: ksz_core::EngineEvent) {
+        use ksz_core::{EngineKind, EngineOperation, EngineState};
+
+        let target = match event.engine {
+            EngineKind::FlowsealDpi => "engine.flowseal",
+            EngineKind::MihomoVpn => "engine.mihomo",
+        };
+        let operation = match event.operation {
+            EngineOperation::Start => "start",
+            EngineOperation::HealthCheck => "health_check",
+            EngineOperation::Stop => "stop",
+            EngineOperation::RollbackStop => "rollback_stop",
+        };
+        let state = match event.state {
+            EngineState::Stopped => "stopped",
+            EngineState::Starting => "starting",
+            EngineState::Running => "running",
+            EngineState::Degraded => "degraded",
+            EngineState::Stopping => "stopping",
+            EngineState::Failed => "failed",
+        };
+        let line = format!(
+            "operation={operation} result={} state={state} duration_ms={}",
+            if event.success { "ok" } else { "failed" },
+            event.duration_ms
+        );
+        if event.success {
+            info(target, &line);
+        } else {
+            error(target, &line);
+        }
+    }
+}
