@@ -2,7 +2,7 @@
 
 A Windows 10/11 x64 desktop controller for independent DPI and VPN engines.
 
-> **Development status:** engineering scaffold. This repository does not yet contain a production desktop GUI, production Flowseal/Mihomo adapters, installer, in-app updater, or public download portal.
+> **Development status:** early preview shell. A native Windows window now exists in source, but it is not yet a packaged portable release and does not start or stop network engines. Production Flowseal/Mihomo adapters, installer, updater, and public download portal are not available.
 
 ## Planned operating modes
 
@@ -16,27 +16,16 @@ Mihomo Core is the first planned native VPN backend. Third-party clients will be
 
 - Rust workspace and typed operating-mode model.
 - Engine adapter contract and transition supervisor with rollback tests.
-- Safe child-process launch primitive.
-- Conservative process ownership and stop authorization policy.
+- Safe child-process launch primitive and conservative process ownership policy.
+- Read-only Flowseal installation probe and Windows process identity inspection.
+- Initial Win32 preview window showing the three planned modes and explicit unavailable-engine status.
 - Windows and Ubuntu CI for formatting, tests, and Clippy.
-- Architecture, security rules, and numbered ADRs.
 
-These are foundation components, not a finished user-facing application.
+The preview window is informational only: mode rows are not operational controls, and it makes no network or process changes.
 
 ## Roadmap
 
-The product roadmap contains **64 deliverables across 8 phases**, each with a completion criterion:
-
-1. Core and engineering foundation.
-2. Windows engine adapters.
-3. Network safety and Flowseal/Mihomo coexistence.
-4. Profiles, imports, and data durability.
-5. Desktop application and diagnostics.
-6. Versioning, update channels, and rollback.
-7. Installer and uninstaller.
-8. Public portal and release operations.
-
-See [docs/ROADMAP.md](docs/ROADMAP.md) for statuses, descriptions, acceptance criteria, and release gates. The first test distribution is planned as a ZIP portable package; its data and safety contract is documented in [docs/PORTABLE.md](docs/PORTABLE.md).
+The product roadmap contains **64 deliverables across 8 phases**, each with a completion criterion. See [docs/ROADMAP.md](docs/ROADMAP.md) for statuses and [docs/PORTABLE.md](docs/PORTABLE.md) for the first ZIP package contract.
 
 ## Safety principles
 
@@ -49,4 +38,4 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for statuses, descriptions, acceptance cr
 
 ## Current release state
 
-There is no production release, installer, update service, or public portal yet. CI success verifies the Rust foundation only; it does not prove real network operation.
+No portable ZIP, production release, installer, update service, or public portal exists yet. CI success verifies source compilation and tests; it does not prove real network operation.
