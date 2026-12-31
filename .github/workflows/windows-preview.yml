@@ -1,0 +1,93 @@
+name: Windows preview package
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/ksz-desktop-bootstrap
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - ".github/workflows/windows-preview.yml"
+      - "docs/PORTABLE.md"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Windows x64 release executable
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p ksz-desktop-ui
+
+      - name: Stage portable preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $commit = (git rev-parse HEAD).Trim()
+          $short = $commit.Substring(0, 7)
+          $version = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if (-not $version) { throw "Workspace version was not found." }
+
+          $stage = Join-Path $env:RUNNER_TEMP "KSZ-Desktop-portable-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/ksz-desktop.exe" (Join-Path $stage "KSZ.exe")
+          Set-Content -Path (Join-Path $stage "portable.flag") -Value "KSZ portable preview" -NoNewline
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "data/profiles"), (Join-Path $stage "data/subscriptions"), (Join-Path $stage "data/rules"), (Join-Path $stage "data/geodata"), (Join-Path $stage "data/logs") | Out-Null
+
+          @'
+          KSZ Desktop — Windows x64 preview
+
+          This is an informational UI preview, not a working VPN client.
+          The three mode panels are not operational controls. No DPI/VPN
+          engines are started, and no drivers, services, routes, DNS, proxy
+          settings, or other network configuration are changed.
+
+          Extract the complete folder to a writable location and run KSZ.exe.
+          The data directory is reserved for future portable profile storage;
+          this preview does not yet implement profile persistence.
+
+          Build metadata is in build-info.txt.
+          '@ | Set-Content -Path (Join-Path $stage "README.txt") -Encoding utf8
+
+          @"
+          version=$version
+          commit=$commit
+          architecture=x86_64-pc-windows-msvc
+          configuration=release
+          "@ | Set-Content -Path (Join-Path $stage "build-info.txt") -Encoding ascii
+
+          $zipName = "KSZ-Desktop-preview-$version-win-x64-$short.zip"
+          $zipPath = Join-Path $env:RUNNER_TEMP $zipName
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath -CompressionLevel Optimal
+
+          $verify = Join-Path $env:RUNNER_TEMP "KSZ preview extraction with spaces"
+          Expand-Archive -Path $zipPath -DestinationPath $verify -Force
+          if (-not (Test-Path (Join-Path $verify "KSZ.exe"))) { throw "KSZ.exe missing after extraction." }
+          if (-not (Test-Path (Join-Path $verify "portable.flag"))) { throw "portable.flag missing after extraction." }
+          if (-not (Test-Path (Join-Path $verify "README.txt"))) { throw "README.txt missing after extraction." }
+          if (-not (Test-Path (Join-Path $verify "data/logs"))) { throw "Portable data directory missing after extraction." }
+
+          $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Set-Content -Path "$zipPath.sha256" -Encoding ascii
+          "ZIP=$zipPath" >> $env:GITHUB_OUTPUT
+          "SHA=$zipPath.sha256" >> $env:GITHUB_OUTPUT
+          "NAME=$zipName" >> $env:GITHUB_OUTPUT
+
+      - name: Upload preview ZIP and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: KSZ-Desktop-Windows-x64-preview
+          path: |
+            ${{ runner.temp }}/KSZ-Desktop-preview-*.zip
+            ${{ runner.temp }}/KSZ-Desktop-preview-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
