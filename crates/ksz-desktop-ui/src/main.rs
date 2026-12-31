@@ -118,7 +118,9 @@ mod windows_app {
     fn color_for(id: i32) -> (u32, u32, Handle) {
         unsafe {
             match id {
-                1..=9 => (COLOR_MUTED, COLOR_SIDEBAR, BRUSH_SIDEBAR),
+                1..=9 | 100 => (COLOR_MUTED, COLOR_SIDEBAR, BRUSH_SIDEBAR),
+                101..=105 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
+                106..=107 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 20 | 21 | 22 => (COLOR_ACCENT, COLOR_PANEL, BRUSH_PANEL),
                 30 | 31 | 32 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
                 40 | 41 => (COLOR_GREEN, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
@@ -205,6 +207,15 @@ mod windows_app {
             if hwnd.is_null() {
                 return Err("Не удалось создать окно KSZ Desktop".into());
             }
+
+            // Background surfaces are static controls; text is layered above them.
+            add_text(instance, hwnd, 100, "", 0, 0, 245, 740, null_mut(), false);
+            add_text(instance, hwnd, 101, "", 260, 238, 250, 140, null_mut(), false);
+            add_text(instance, hwnd, 102, "", 520, 238, 250, 140, null_mut(), false);
+            add_text(instance, hwnd, 103, "", 780, 238, 250, 140, null_mut(), false);
+            add_text(instance, hwnd, 104, "", 260, 434, 370, 140, null_mut(), false);
+            add_text(instance, hwnd, 105, "", 645, 434, 385, 140, null_mut(), false);
+            add_text(instance, hwnd, 106, "", 260, 598, 770, 88, null_mut(), false);
 
             // Sidebar
             add_text(instance, hwnd, 1, "K  K S Z", 26, 28, 205, 48, FONT_TITLE, false);
