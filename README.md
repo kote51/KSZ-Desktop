@@ -36,7 +36,7 @@ The product roadmap contains **64 deliverables across 8 phases**, each with a co
 7. Installer and uninstaller.
 8. Public portal and release operations.
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for statuses, descriptions, acceptance criteria, and release gates.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for statuses, descriptions, acceptance criteria, and release gates. The first test distribution is planned as a ZIP portable package; its data and safety contract is documented in [docs/PORTABLE.md](docs/PORTABLE.md).
 
 ## Safety principles
 
