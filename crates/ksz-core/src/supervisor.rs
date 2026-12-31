@@ -1,7 +1,4 @@
-use crate::{
-    plan_transition, DesiredEngines, EngineAction, EngineAdapter, EngineKind, EngineSnapshot,
-    EngineState, OperatingMode,
-};
+use crate::{plan_transition, DesiredEngines, EngineAction, EngineAdapter, EngineKind, EngineSnapshot, OperatingMode};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +156,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::EngineState;
 
     #[derive(Debug)]
     struct FakeEngine {
