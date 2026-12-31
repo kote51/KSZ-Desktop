@@ -87,15 +87,8 @@ pub fn inspect_process_identity(pid: u32) -> io::Result<ProcessIdentity> {
         high_date_time: 0,
     };
 
-    let times_ok = unsafe {
-        GetProcessTimes(
-            handle.0,
-            &mut creation,
-            &mut exit,
-            &mut kernel,
-            &mut user,
-        )
-    };
+    let times_ok =
+        unsafe { GetProcessTimes(handle.0, &mut creation, &mut exit, &mut kernel, &mut user) };
     if times_ok == 0 {
         return Err(io::Error::last_os_error());
     }
