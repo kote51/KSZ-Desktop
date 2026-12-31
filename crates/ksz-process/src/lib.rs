@@ -1,0 +1,162 @@
+//! Bounded child-process lifecycle primitives for KSZ Desktop.
+//!
+//! This crate intentionally does not invoke a shell, modify Windows services,
+//! install drivers, or change network configuration. Engine-specific adapters
+//! must provide explicit executable paths and argument lists.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io;
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Immutable launch description. Arguments are passed directly to the process;
+/// they are never interpreted by a command shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessSpec {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub working_directory: Option<PathBuf>,
+    pub environment: BTreeMap<OsString, OsString>,
+    pub clear_environment: bool,
+}
+
+impl ProcessSpec {
+    pub fn new(program: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            working_directory: None,
+            environment: BTreeMap::new(),
+            clear_environment: false,
+        }
+    }
+
+    pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
+        self.args.push(arg.into());
+        self
+    }
+
+    pub fn args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>,
+    {
+        self.args.extend(args.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn working_directory(mut self, path: impl Into<PathBuf>) -> Self {
+        self.working_directory = Some(path.into());
+        self
+    }
+
+    pub fn environment(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.environment.insert(key.into(), value.into());
+        self
+    }
+
+    pub fn clear_environment(mut self, clear: bool) -> Self {
+        self.clear_environment = clear;
+        self
+    }
+
+    pub fn spawn(&self) -> io::Result<ManagedProcess> {
+        if self.program.as_os_str().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "process executable path is empty",
+            ));
+        }
+
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        if let Some(directory) = &self.working_directory {
+            command.current_dir(directory);
+        }
+        if self.clear_environment {
+            command.env_clear();
+        }
+        command.envs(&self.environment);
+
+        let child = command.spawn()?;
+        Ok(ManagedProcess { child })
+    }
+}
+
+/// Owned handle to a child process. Dropping this value does not terminate the
+/// child; callers must explicitly stop it and retain ownership until confirmed.
+pub struct ManagedProcess {
+    child: Child,
+}
+
+impl ManagedProcess {
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Returns the exit status if the process has exited, otherwise no status.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    /// Waits up to timeout for natural exit, subject to scheduler and OS latency.
+    pub fn wait_for_exit(&mut self, timeout: Duration) -> io::Result<Option<ExitStatus>> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.try_wait()? {
+                return Ok(Some(status));
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(20).min(
+                deadline.saturating_duration_since(Instant::now()),
+            ));
+        }
+    }
+
+    /// Waits for natural exit, then force-kills if the grace period expires.
+    pub fn terminate(&mut self, grace_period: Duration) -> io::Result<ExitStatus> {
+        if let Some(status) = self.wait_for_exit(grace_period)? {
+            return Ok(status);
+        }
+        self.child.kill()?;
+        self.child.wait()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_spec_keeps_arguments_separate() {
+        let spec = ProcessSpec::new("mihomo.exe")
+            .arg("-f")
+            .arg("profiles/user config.yaml")
+            .environment("KSZ_MODE", "vpn-only");
+
+        assert_eq!(spec.args.len(), 2);
+        assert_eq!(spec.args[0], OsString::from("-f"));
+        assert_eq!(spec.args[1], OsString::from("profiles/user config.yaml"));
+        assert_eq!(
+            spec.environment.get(&OsString::from("KSZ_MODE")),
+            Some(&OsString::from("vpn-only"))
+        );
+    }
+
+    #[test]
+    fn empty_executable_is_rejected() {
+        let spec = ProcessSpec::new(PathBuf::new());
+        let error = spec.spawn().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+}
