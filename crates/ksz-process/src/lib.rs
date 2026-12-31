@@ -23,6 +23,31 @@ pub enum ProcessOwnership {
     Foreign,
 }
 
+/// Stable-enough process instance evidence for race-resistant attachment.
+///
+/// PID alone is never an identity: Windows may reuse it after a process exits.
+/// The platform adapter must obtain the creation timestamp from the OS and a
+/// canonical executable path from the process handle, then re-check both before
+/// any control operation. This value does not itself grant stop permission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessIdentity {
+    pub pid: u32,
+    /// OS-reported process creation time in 100-nanosecond ticks since the
+    /// Windows epoch. Kept opaque so platform code owns timestamp conversion.
+    pub creation_time_100ns: u64,
+    /// Canonical executable path obtained from the process handle.
+    pub executable: PathBuf,
+}
+
+impl ProcessIdentity {
+    /// Returns true only when all identity components still match.
+    pub fn identifies_same_instance(&self, observed: &Self) -> bool {
+        self.pid == observed.pid
+            && self.creation_time_100ns == observed.creation_time_100ns
+            && self.executable == observed.executable
+    }
+}
+
 /// Stop authorization is deliberately conservative by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopPermission {
@@ -194,6 +219,46 @@ mod tests {
             spec.environment.get(&OsString::from("KSZ_MODE")),
             Some(&OsString::from("vpn-only"))
         );
+    }
+
+    #[test]
+    fn process_identity_rejects_reused_pid_with_new_creation_time() {
+        let original = ProcessIdentity {
+            pid: 900,
+            creation_time_100ns: 1000,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+        };
+        let reused_pid = ProcessIdentity {
+            pid: 900,
+            creation_time_100ns: 2000,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+        };
+        assert!(!original.identifies_same_instance(&reused_pid));
+    }
+
+    #[test]
+    fn process_identity_rejects_same_pid_and_time_with_different_image() {
+        let original = ProcessIdentity {
+            pid: 901,
+            creation_time_100ns: 1000,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+        };
+        let replaced_image = ProcessIdentity {
+            pid: 901,
+            creation_time_100ns: 1000,
+            executable: PathBuf::from("C:/Flowseal/winws2.exe"),
+        };
+        assert!(!original.identifies_same_instance(&replaced_image));
+    }
+
+    #[test]
+    fn process_identity_accepts_exact_instance_match() {
+        let identity = ProcessIdentity {
+            pid: 902,
+            creation_time_100ns: 1234,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+        };
+        assert!(identity.identifies_same_instance(&identity.clone()));
     }
 
     #[test]
