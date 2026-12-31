@@ -1,6 +1,6 @@
 # KSZ Desktop portable package contract
 
-**Status:** Windows x64 UI-preview packaging workflow is implemented; its first successful run and artifact verification are still pending. This is not a production VPN release.
+**Status:** Windows x64 UI-preview packaging workflow has completed successfully and its ZIP artifact has been inspected. This is not a production VPN release.
 
 ## User-facing target
 
@@ -33,7 +33,8 @@ The exact runtime and asset files are determined by the selected GUI technology 
 ## Portable data rules
 
 - Presence of `portable.flag` selects portable data mode.
-- Portable mode stores profiles, subscriptions, rules, geodata, preferences, and bounded logs under `data/` beside the executable.
+- Portable mode stores profiles, subscriptions, rules, geodata, preferences, and logs under `data/` beside the executable.
+- The current preview writes one `data/logs/ksz.log` file and truncates it at each application launch; see [DIAGNOSTICS.md](DIAGNOSTICS.md).
 - If the folder is not writable, the app must explain the problem and must not silently scatter portable user data into another location.
 - Application updates replace application/runtime files only. They must preserve `data/` byte-for-byte unless a separately confirmed, backed-up migration is required.
 - Secrets must never be written as plaintext to logs. Windows-protected credentials may be tied to the current Windows user and may not be portable to another PC; the UI must disclose this and allow credentials to be entered again.
@@ -49,7 +50,7 @@ The initial preview workflow (`.github/workflows/windows-preview.yml`) currently
 - Creates a versioned ZIP and SHA-256 checksum; uploads both as a 14-day Actions artifact.
 - Tests ZIP extraction into a path containing spaces and checks the expected package contents.
 
-Still outstanding before calling this a verified portable release: first successful workflow run and artifact inspection, non-admin launch testing, data-preservation testing across upgrades, and a user-machine smoke test. The preview does not yet implement portable data persistence.
+Still outstanding before calling this a verified portable release: non-admin launch testing, data-preservation testing across upgrades, and a user-machine smoke test. The preview does not yet implement full portable data persistence.
 
 ## Preview stages
 
