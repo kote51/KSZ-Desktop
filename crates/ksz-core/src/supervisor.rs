@@ -1,4 +1,7 @@
-use crate::{plan_transition, DesiredEngines, EngineAction, EngineAdapter, EngineKind, EngineSnapshot, OperatingMode};
+use crate::{
+    plan_transition, DesiredEngines, EngineAction, EngineAdapter, EngineKind, EngineSnapshot,
+    OperatingMode,
+};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
