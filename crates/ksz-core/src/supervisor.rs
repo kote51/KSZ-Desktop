@@ -376,4 +376,56 @@ mod tests {
         assert_eq!(supervisor.snapshot().dpi, EngineState::Running);
         assert_eq!(supervisor.snapshot().vpn, EngineState::Stopped);
     }
+
+    #[derive(Default)]
+    struct EventCollector(Vec<crate::EngineEvent>);
+
+    impl crate::EngineEventSink for EventCollector {
+        fn record(&mut self, event: crate::EngineEvent) {
+            self.0.push(event);
+        }
+    }
+
+    #[test]
+    fn observer_receives_start_health_and_stop_events_in_order() {
+        let dpi = FakeEngine::new(EngineKind::FlowsealDpi, EngineState::Running);
+        let vpn = FakeEngine::new(EngineKind::MihomoVpn, EngineState::Stopped);
+        let mut supervisor = supervisor(dpi, vpn);
+        let mut events = EventCollector::default();
+
+        supervisor
+            .apply_mode_with_observer(OperatingMode::VpnOnly, &mut events)
+            .unwrap();
+
+        assert_eq!(
+            events.0.iter().map(|event| event.operation).collect::<Vec<_>>(),
+            vec![
+                crate::EngineOperation::Start,
+                crate::EngineOperation::HealthCheck,
+                crate::EngineOperation::Stop,
+            ]
+        );
+        assert!(events.0.iter().all(|event| event.success));
+        assert_eq!(events.0[0].engine, EngineKind::MihomoVpn);
+        assert_eq!(events.0[2].engine, EngineKind::FlowsealDpi);
+    }
+
+    #[test]
+    fn observer_receives_failed_health_check_and_rollback_without_error_text() {
+        let dpi = FakeEngine::new(EngineKind::FlowsealDpi, EngineState::Running);
+        let mut vpn = FakeEngine::new(EngineKind::MihomoVpn, EngineState::Stopped);
+        vpn.fail_health = true;
+        let mut supervisor = supervisor(dpi, vpn);
+        let mut events = EventCollector::default();
+
+        assert!(supervisor
+            .apply_mode_with_observer(OperatingMode::VpnOnly, &mut events)
+            .is_err());
+
+        assert_eq!(events.0.len(), 3);
+        assert_eq!(events.0[1].operation, crate::EngineOperation::HealthCheck);
+        assert!(!events.0[1].success);
+        assert_eq!(events.0[2].operation, crate::EngineOperation::RollbackStop);
+        assert!(events.0[2].success);
+    }
 }
