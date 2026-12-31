@@ -119,7 +119,7 @@ mod windows_app {
             add_label(instance, hwnd, "Flowseal: обнаружение доступно; запуск ещё не подключён", 48, 382, 700, 28);
             add_label(instance, hwnd, "Mihomo: адаптер ещё не реализован", 48, 418, 700, 28);
             add_label(instance, hwnd, "ДИАГНОСТИКА", 32, 462, 720, 26);
-            add_label(instance, hwnd, "Лог текущего запуска: data/logs/ksz.log (старый файл перезаписывается)", 48, 498, 740, 28);
+            add_label(instance, hwnd, "Единый файл диагностики: перезаписывается при каждом запуске", 48, 498, 740, 28);
             add_label(instance, hwnd, "PREVIEW BUILD — сетевые изменения и управление процессами отключены", 32, 548, 740, 30);
 
             ShowWindow(hwnd, SW_SHOW);
