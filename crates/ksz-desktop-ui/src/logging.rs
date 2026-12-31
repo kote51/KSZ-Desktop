@@ -2,20 +2,24 @@
 
 use std::fs::{create_dir_all, File, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static FILE: OnceLock<Mutex<File>> = OnceLock::new();
-static PATH: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn initialize(path: &Path) -> Result<(), String> {
-    let parent = path.parent().ok_or_else(|| "log path has no parent directory".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "log path has no parent directory".to_string())?;
     create_dir_all(parent).map_err(|e| format!("create log directory: {e}"))?;
     let file = open_session_file(path)?;
-    PATH.set(path.to_path_buf()).map_err(|_| "logger is already initialized".to_string())?;
-    FILE.set(Mutex::new(file)).map_err(|_| "logger is already initialized".to_string())?;
-    info("logger", "diagnostics session started; previous log contents replaced");
+    FILE.set(Mutex::new(file))
+        .map_err(|_| "logger is already initialized".to_string())?;
+    info(
+        "logger",
+        "diagnostics session started; previous log contents replaced",
+    );
     Ok(())
 }
 
@@ -42,13 +46,22 @@ fn open_session_file(path: &Path) -> Result<File, String> {
 }
 
 fn write(level: &str, target: &str, message: &str) {
-    let Some(file) = FILE.get() else { return };
-    let Ok(mut file) = file.lock() else { return };
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH)
+    let Some(file) = FILE.get() else {
+        return;
+    };
+    let Ok(mut file) = file.lock() else {
+        return;
+    };
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     let line = format!(
         "{}.{:03} [{}] [{}] {}\n",
-        elapsed.as_secs(), elapsed.subsec_millis(), level, target, message
+        elapsed.as_secs(),
+        elapsed.subsec_millis(),
+        level,
+        target,
+        message
     );
     let _ = file.write_all(line.as_bytes());
     let _ = file.flush();
@@ -62,7 +75,10 @@ mod tests {
 
     #[test]
     fn initialize_truncates_previous_session_and_appends_current_events() {
-        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let dir = std::env::temp_dir().join(format!("ksz-log-test-{unique}"));
         let path = dir.join("logs").join("ksz.log");
         create_dir_all(path.parent().unwrap()).unwrap();
