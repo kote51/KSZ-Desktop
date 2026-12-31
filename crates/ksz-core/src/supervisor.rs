@@ -22,7 +22,11 @@ pub struct SupervisorError {
 
 impl fmt::Display for SupervisorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} {} failed: {}", self.engine, self.operation, self.reason)?;
+        write!(
+            f,
+            "{:?} {} failed: {}",
+            self.engine, self.operation, self.reason
+        )?;
         if !self.rollback_errors.is_empty() {
             write!(f, "; rollback errors: {}", self.rollback_errors.join("; "))?;
         }
@@ -57,10 +61,7 @@ where
         }
     }
 
-    pub fn apply_mode(
-        &mut self,
-        mode: OperatingMode,
-    ) -> Result<TransitionReport, SupervisorError> {
+    pub fn apply_mode(&mut self, mode: OperatingMode) -> Result<TransitionReport, SupervisorError> {
         let before = self.snapshot();
         let actions = plan_transition(before, DesiredEngines::from(mode));
         let mut started = Vec::new();
