@@ -7,3 +7,6 @@ license.workspace = true
 [[bin]]
 name = "ksz-desktop"
 path = "src/main.rs"
+
+[dependencies]
+ksz-core = { path = "../ksz-core" }
