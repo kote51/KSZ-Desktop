@@ -1,7 +1,8 @@
 use crate::{
     plan_transition, DesiredEngines, EngineAction, EngineAdapter, EngineKind, EngineSnapshot,
-    OperatingMode,
+    EngineEvent, EngineEventSink, EngineOperation, OperatingMode,
 };
+use std::time::Instant;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +63,22 @@ where
     }
 
     pub fn apply_mode(&mut self, mode: OperatingMode) -> Result<TransitionReport, SupervisorError> {
+        self.apply_mode_inner(mode, None)
+    }
+
+    pub fn apply_mode_with_observer(
+        &mut self,
+        mode: OperatingMode,
+        observer: &mut dyn EngineEventSink,
+    ) -> Result<TransitionReport, SupervisorError> {
+        self.apply_mode_inner(mode, Some(observer))
+    }
+
+    fn apply_mode_inner(
+        &mut self,
+        mode: OperatingMode,
+        mut observer: Option<&mut dyn EngineEventSink>,
+    ) -> Result<TransitionReport, SupervisorError> {
         let before = self.snapshot();
         let actions = plan_transition(before, DesiredEngines::from(mode));
         let mut started = Vec::new();
@@ -71,8 +88,17 @@ where
                 continue;
             };
 
+            let started_at = Instant::now();
             if let Err(reason) = self.adapter_start(kind) {
-                let rollback_errors = self.rollback_started(&started, Some(kind));
+                Self::record(
+                    &mut observer,
+                    kind,
+                    EngineOperation::Start,
+                    false,
+                    self.engine_state(kind),
+                    started_at.elapsed().as_millis() as u64,
+                );
+                let rollback_errors = self.rollback_started(&started, Some(kind), &mut observer);
                 return Err(SupervisorError {
                     engine: kind,
                     operation: "start",
@@ -80,10 +106,27 @@ where
                     rollback_errors,
                 });
             }
+            Self::record(
+                &mut observer,
+                kind,
+                EngineOperation::Start,
+                true,
+                self.engine_state(kind),
+                started_at.elapsed().as_millis() as u64,
+            );
 
             started.push(kind);
+            let health_started_at = Instant::now();
             if let Err(reason) = self.adapter_health_check(kind) {
-                let rollback_errors = self.rollback_started(&started, None);
+                Self::record(
+                    &mut observer,
+                    kind,
+                    EngineOperation::HealthCheck,
+                    false,
+                    self.engine_state(kind),
+                    health_started_at.elapsed().as_millis() as u64,
+                );
+                let rollback_errors = self.rollback_started(&started, None, &mut observer);
                 return Err(SupervisorError {
                     engine: kind,
                     operation: "health_check",
@@ -91,13 +134,30 @@ where
                     rollback_errors,
                 });
             }
+            Self::record(
+                &mut observer,
+                kind,
+                EngineOperation::HealthCheck,
+                true,
+                self.engine_state(kind),
+                health_started_at.elapsed().as_millis() as u64,
+            );
         }
 
         for action in actions.iter().copied() {
             let EngineAction::Stop(kind) = action else {
                 continue;
             };
+            let stopped_at = Instant::now();
             if let Err(reason) = self.adapter_stop(kind) {
+                Self::record(
+                    &mut observer,
+                    kind,
+                    EngineOperation::Stop,
+                    false,
+                    self.engine_state(kind),
+                    stopped_at.elapsed().as_millis() as u64,
+                );
                 return Err(SupervisorError {
                     engine: kind,
                     operation: "stop",
@@ -105,6 +165,14 @@ where
                     rollback_errors: Vec::new(),
                 });
             }
+            Self::record(
+                &mut observer,
+                kind,
+                EngineOperation::Stop,
+                true,
+                self.engine_state(kind),
+                stopped_at.elapsed().as_millis() as u64,
+            );
         }
 
         Ok(TransitionReport {
@@ -113,6 +181,32 @@ where
             after: self.snapshot(),
             actions,
         })
+    }
+
+    fn engine_state(&self, kind: EngineKind) -> crate::EngineState {
+        match kind {
+            EngineKind::FlowsealDpi => self.dpi.state(),
+            EngineKind::MihomoVpn => self.vpn.state(),
+        }
+    }
+
+    fn record(
+        observer: &mut Option<&mut dyn EngineEventSink>,
+        engine: EngineKind,
+        operation: EngineOperation,
+        success: bool,
+        state: crate::EngineState,
+        duration_ms: u64,
+    ) {
+        if let Some(sink) = observer.as_mut() {
+            (**sink).record(EngineEvent {
+                engine,
+                operation,
+                success,
+                state,
+                duration_ms,
+            });
+        }
     }
 
     fn adapter_start(&mut self, kind: EngineKind) -> Result<(), String> {
@@ -140,15 +234,36 @@ where
         &mut self,
         started: &[EngineKind],
         also_stop: Option<EngineKind>,
+        observer: &mut Option<&mut dyn EngineEventSink>,
     ) -> Vec<String> {
         let mut errors = Vec::new();
         if let Some(kind) = also_stop {
-            if let Err(reason) = self.adapter_stop(kind) {
+            let stopped_at = Instant::now();
+            let result = self.adapter_stop(kind);
+            Self::record(
+                observer,
+                kind,
+                EngineOperation::RollbackStop,
+                result.is_ok(),
+                self.engine_state(kind),
+                stopped_at.elapsed().as_millis() as u64,
+            );
+            if let Err(reason) = result {
                 errors.push(format!("{kind:?}: {reason}"));
             }
         }
         for kind in started.iter().rev().copied() {
-            if let Err(reason) = self.adapter_stop(kind) {
+            let stopped_at = Instant::now();
+            let result = self.adapter_stop(kind);
+            Self::record(
+                observer,
+                kind,
+                EngineOperation::RollbackStop,
+                result.is_ok(),
+                self.engine_state(kind),
+                stopped_at.elapsed().as_millis() as u64,
+            );
+            if let Err(reason) = result {
                 errors.push(format!("{kind:?}: {reason}"));
             }
         }
