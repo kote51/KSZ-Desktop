@@ -34,6 +34,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $commit = (git rev-parse HEAD).Trim()
           $short = $commit.Substring(0, 7)
+          $buildUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
           $version = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           if (-not $version) { throw "Workspace version was not found." }
 
@@ -63,6 +64,7 @@ jobs:
           commit=$commit
           architecture=x86_64-pc-windows-msvc
           configuration=release
+          build_utc=$buildUtc
           "@ | Set-Content -Path (Join-Path $stage "build-info.txt") -Encoding ascii
 
           $zipName = "KSZ-Desktop-preview-$version-win-x64-$short.zip"
