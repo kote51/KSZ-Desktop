@@ -54,6 +54,7 @@ mod windows_app {
     static mut PAGE_SUBSCRIPTIONS: Handle = null_mut();
     static mut PAGE_DIAGNOSTICS: Handle = null_mut();
     static mut PAGE_SETTINGS: Handle = null_mut();
+    static mut DIAGNOSTICS_OPEN_BUTTON: Handle = null_mut();
     static mut LOG_DIR_PTR: *const u16 = null();
 
     #[repr(C)]
@@ -197,6 +198,9 @@ mod windows_app {
                 ShowWindow(handle, if index == page { SW_SHOW } else { SW_HIDE });
             }
         }
+        if !DIAGNOSTICS_OPEN_BUTTON.is_null() {
+            ShowWindow(DIAGNOSTICS_OPEN_BUTTON, if page == 3 { SW_SHOW } else { SW_HIDE });
+        }
         logging::debug("ui", &format!("navigation page={page}"));
     }
 
@@ -260,7 +264,7 @@ mod windows_app {
         }
     }
 
-    pub fn run() -> Result<(), String> {
+    pub fn run(log_path: &std::path::Path) -> Result<(), String> {
         logging::info("ui", "creating dashboard window");
         unsafe {
             let instance = GetModuleHandleW(null());
@@ -353,7 +357,15 @@ mod windows_app {
             let log_dir = log_path.parent().unwrap_or(log_path);
             let log_dir_text = format!("Папка: {}", log_dir.display());
             add_text(instance, PAGE_DIAGNOSTICS, 152, &log_dir_text, 20, 140, 760, 54, FONT_SMALL, false);
-            add_button(instance, PAGE_DIAGNOSTICS, 400, "Открыть папку логов", 20, 210, 230, 42, FONT_BODY);
+            DIAGNOSTICS_OPEN_BUTTON = CreateWindowExW(
+                0, wide("BUTTON").as_ptr(), wide("Открыть папку логов").as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                280, 365, 230, 42, hwnd, 400usize as Handle, instance, null_mut(),
+            );
+            if !DIAGNOSTICS_OPEN_BUTTON.is_null() {
+                SendMessageW(DIAGNOSTICS_OPEN_BUTTON, 0x0030, FONT_BODY as usize, 1);
+            }
+            ShowWindow(DIAGNOSTICS_OPEN_BUTTON, SW_HIDE);
             add_text(instance, PAGE_DIAGNOSTICS, 153, "DEBUG: автоматически в debug-сборке; в Release включается переменной KSZ_DEBUG=1.", 20, 285, 760, 54, FONT_SMALL, false);
             add_text(instance, PAGE_DIAGNOSTICS, 154, "Секреты, ключи и содержимое конфигураций не должны попадать в журнал.", 20, 355, 760, 40, FONT_SMALL, false);
 
@@ -411,12 +423,15 @@ fn main() {
     // The supervisor will pass this sink to engine adapters when runtime controls are wired.
     let _engine_event_sink = logging::EngineLogSink;
 
-    match log_path().and_then(|path| logging::initialize(&path).map(|_| path)) {
-        Ok(path) => {
-            logging::info("app", &format!("startup; log file: {}", path.display()));
-            logging::debug("app", "verbose diagnostic logging enabled");
-        }
-        Err(error) => eprintln!("KSZ Desktop: cannot initialize diagnostics log: {error}"),
+    let app_log_path = log_path().unwrap_or_else(|error| {
+        eprintln!("KSZ Desktop: cannot resolve diagnostics path: {error}");
+        std::path::PathBuf::from("data/logs/ksz.log")
+    });
+    if let Err(error) = logging::initialize(&app_log_path) {
+        eprintln!("KSZ Desktop: cannot initialize diagnostics log: {error}");
+    } else {
+        logging::info("app", &format!("startup; log file: {}", app_log_path.display()));
+        logging::debug("app", "verbose diagnostic logging enabled");
     }
 
     std::panic::set_hook(Box::new(|info| {
@@ -431,7 +446,7 @@ fn main() {
     }));
 
     #[cfg(windows)]
-    if let Err(error) = windows_app::run(log_path().unwrap_or_default().as_path()) {
+    if let Err(error) = windows_app::run(&app_log_path) {
         logging::error("app", &format!("startup/runtime error: {error}"));
         eprintln!("KSZ Desktop: {error}");
         std::process::exit(1);
