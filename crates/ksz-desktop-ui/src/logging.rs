@@ -3,10 +3,12 @@
 use std::fs::{create_dir_all, File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static FILE: OnceLock<Mutex<File>> = OnceLock::new();
+static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub fn initialize(path: &Path) -> Result<(), String> {
     let parent = path
@@ -14,6 +16,9 @@ pub fn initialize(path: &Path) -> Result<(), String> {
         .ok_or_else(|| "log path has no parent directory".to_string())?;
     create_dir_all(parent).map_err(|e| format!("create log directory: {e}"))?;
     let file = open_session_file(path)?;
+    let debug_enabled = cfg!(debug_assertions)
+        || std::env::var("KSZ_DEBUG").map(|value| value == "1").unwrap_or(false);
+    DEBUG_ENABLED.store(debug_enabled, Ordering::Relaxed);
     FILE.set(Mutex::new(file))
         .map_err(|_| "logger is already initialized".to_string())?;
     info(
@@ -31,9 +36,10 @@ pub fn error(target: &str, message: &str) {
     write("ERROR", target, message);
 }
 
-#[cfg(debug_assertions)]
 pub fn debug(target: &str, message: &str) {
-    write("DEBUG", target, message);
+    if DEBUG_ENABLED.load(Ordering::Relaxed) {
+        write("DEBUG", target, message);
+    }
 }
 
 fn open_session_file(path: &Path) -> Result<File, String> {
