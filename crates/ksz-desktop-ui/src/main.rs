@@ -203,6 +203,7 @@ mod windows_app {
         logging::debug("ui", &format!("navigation page={page}"));
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn add_button(
         instance: Handle, parent: Handle, id: i32, value: &str,
         x: i32, y: i32, width: i32, height: i32, font: Handle,
