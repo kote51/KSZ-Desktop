@@ -16,18 +16,41 @@ mod windows_app {
     const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
     const WS_VISIBLE: u32 = 0x1000_0000;
     const WS_CHILD: u32 = 0x4000_0000;
+    const SS_LEFT: u32 = 0x0000;
+    const SS_CENTER: u32 = 0x0001;
     const CW_USEDEFAULT: i32 = 0x8000_0000u32 as i32;
     const WM_DESTROY: u32 = 0x0002;
+    const WM_CTLCOLORSTATIC: u32 = 0x0138;
     const SW_SHOW: i32 = 5;
+    const FW_NORMAL: i32 = 400;
+    const FW_SEMIBOLD: i32 = 600;
+    const FW_BOLD: i32 = 700;
 
-    #[allow(dead_code)]
+    const COLOR_BG: u32 = 0x001B_1A18;
+    const COLOR_SIDEBAR: u32 = 0x0022_211F;
+    const COLOR_PANEL: u32 = 0x002B_2926;
+    const COLOR_PANEL_ALT: u32 = 0x0032_302C;
+    const COLOR_TEXT: u32 = 0x00F2_EDE5;
+    const COLOR_MUTED: u32 = 0x00A9_A49B;
+    const COLOR_ACCENT: u32 = 0x00D6_8B_45;
+    const COLOR_GREEN: u32 = 0x007A_CB91;
+    const COLOR_AMBER: u32 = 0x006C_B7E8;
+
+    static mut BRUSH_BG: Handle = null_mut();
+    static mut BRUSH_SIDEBAR: Handle = null_mut();
+    static mut BRUSH_PANEL: Handle = null_mut();
+    static mut BRUSH_PANEL_ALT: Handle = null_mut();
+    static mut FONT_TITLE: Handle = null_mut();
+    static mut FONT_HEADING: Handle = null_mut();
+    static mut FONT_BODY: Handle = null_mut();
+    static mut FONT_SMALL: Handle = null_mut();
+
     #[repr(C)]
     struct Point {
         x: i32,
         y: i32,
     }
 
-    #[allow(dead_code)]
     #[repr(C)]
     struct Message {
         hwnd: Handle,
@@ -41,7 +64,6 @@ mod windows_app {
 
     type WindowProc = Option<unsafe extern "system" fn(Handle, u32, WParam, LParam) -> LResult>;
 
-    #[allow(dead_code)]
     #[repr(C)]
     struct WindowClassW {
         style: u32,
@@ -60,18 +82,9 @@ mod windows_app {
     unsafe extern "system" {
         fn RegisterClassW(class: *const WindowClassW) -> u16;
         fn CreateWindowExW(
-            ex_style: u32,
-            class_name: *const u16,
-            window_name: *const u16,
-            style: u32,
-            x: i32,
-            y: i32,
-            width: i32,
-            height: i32,
-            parent: Handle,
-            menu: Handle,
-            instance: Handle,
-            param: *mut c_void,
+            ex_style: u32, class_name: *const u16, window_name: *const u16,
+            style: u32, x: i32, y: i32, width: i32, height: i32,
+            parent: Handle, menu: Handle, instance: Handle, param: *mut c_void,
         ) -> Handle;
         fn DefWindowProcW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
         fn ShowWindow(hwnd: Handle, command: i32) -> i32;
@@ -80,6 +93,17 @@ mod windows_app {
         fn TranslateMessage(message: *const Message) -> i32;
         fn DispatchMessageW(message: *const Message) -> LResult;
         fn PostQuitMessage(exit_code: i32);
+        fn GetDlgCtrlID(hwnd: Handle) -> i32;
+        fn SendMessageW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
+        fn SetTextColor(dc: Handle, color: u32) -> u32;
+        fn SetBkColor(dc: Handle, color: u32) -> u32;
+        fn CreateFontW(
+            height: i32, width: i32, escapement: i32, orientation: i32, weight: i32,
+            italic: u32, underline: u32, strike_out: u32, charset: u32,
+            output_precision: u32, clip_precision: u32, quality: u32,
+            pitch_and_family: u32, face: *const u16,
+        ) -> Handle;
+        fn CreateSolidBrush(color: u32) -> Handle;
     }
 
     #[link(name = "kernel32")]
@@ -91,167 +115,129 @@ mod windows_app {
         value.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    unsafe extern "system" fn window_proc(
-        hwnd: Handle,
-        message: u32,
-        w_param: WParam,
-        l_param: LParam,
-    ) -> LResult {
-        if message == WM_DESTROY {
-            logging::info("ui", "main window closed");
-            PostQuitMessage(0);
-            return 0;
+    fn color_for(id: i32) -> (u32, u32, Handle) {
+        unsafe {
+            match id {
+                1..=9 => (COLOR_MUTED, COLOR_SIDEBAR, BRUSH_SIDEBAR),
+                20 | 21 | 22 => (COLOR_ACCENT, COLOR_PANEL, BRUSH_PANEL),
+                30 | 31 | 32 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
+                40 | 41 => (COLOR_GREEN, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
+                42 => (COLOR_AMBER, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
+                50 | 51 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
+                60 => (COLOR_MUTED, COLOR_BG, BRUSH_BG),
+                61 => (COLOR_ACCENT, COLOR_BG, BRUSH_BG),
+                _ => (COLOR_TEXT, COLOR_BG, BRUSH_BG),
+            }
         }
-        DefWindowProcW(hwnd, message, w_param, l_param)
     }
 
-    unsafe fn add_label(
-        instance: Handle,
-        parent: Handle,
-        label: &str,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
+    unsafe extern "system" fn window_proc(
+        hwnd: Handle, message: u32, w_param: WParam, l_param: LParam,
+    ) -> LResult {
+        match message {
+            WM_CTLCOLORSTATIC => {
+                let id = GetDlgCtrlID(l_param as Handle);
+                let (foreground, background, brush) = color_for(id);
+                SetTextColor(w_param as Handle, foreground);
+                SetBkColor(w_param as Handle, background);
+                brush as LResult
+            }
+            WM_DESTROY => {
+                logging::info("ui", "main window closed");
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(hwnd, message, w_param, l_param),
+        }
+    }
+
+    unsafe fn add_text(
+        instance: Handle, parent: Handle, id: i32, value: &str,
+        x: i32, y: i32, width: i32, height: i32, font: Handle, centered: bool,
     ) {
         let class = wide("STATIC");
-        let text = wide(label);
-        CreateWindowExW(
-            0,
-            class.as_ptr(),
-            text.as_ptr(),
-            WS_CHILD | WS_VISIBLE,
-            x,
-            y,
-            width,
-            height,
-            parent,
-            null_mut(),
-            instance,
-            null_mut(),
+        let text = wide(value);
+        let style = WS_CHILD | WS_VISIBLE | if centered { SS_CENTER } else { SS_LEFT };
+        let control = CreateWindowExW(
+            0, class.as_ptr(), text.as_ptr(), style, x, y, width, height,
+            parent, id as usize as Handle, instance, null_mut(),
         );
+        if !control.is_null() && !font.is_null() {
+            SendMessageW(control, 0x0030, font as usize, 1);
+        }
     }
 
     pub fn run() -> Result<(), String> {
-        logging::info("ui", "creating main window");
+        logging::info("ui", "creating dashboard window");
         unsafe {
             let instance = GetModuleHandleW(null());
             if instance.is_null() {
                 return Err("Не удалось получить дескриптор приложения".into());
             }
 
-            let class_name = wide("KSZDesktopPreviewWindow");
-            let window_title = wide("KSZ Desktop — preview");
+            BRUSH_BG = CreateSolidBrush(COLOR_BG);
+            BRUSH_SIDEBAR = CreateSolidBrush(COLOR_SIDEBAR);
+            BRUSH_PANEL = CreateSolidBrush(COLOR_PANEL);
+            BRUSH_PANEL_ALT = CreateSolidBrush(COLOR_PANEL_ALT);
+            let face = wide("Segoe UI");
+            FONT_TITLE = CreateFontW(31, 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+            FONT_HEADING = CreateFontW(18, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+            FONT_BODY = CreateFontW(15, 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+            FONT_SMALL = CreateFontW(12, 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+
+            let class_name = wide("KSZDesktopMainWindow");
+            let window_title = wide("KSZ Desktop");
             let class = WindowClassW {
-                style: 0,
-                wnd_proc: Some(window_proc),
-                class_extra: 0,
-                window_extra: 0,
-                instance,
-                icon: null_mut(),
-                cursor: null_mut(),
-                background: 6usize as Handle,
-                menu_name: null(),
-                class_name: class_name.as_ptr(),
+                style: 0, wnd_proc: Some(window_proc), class_extra: 0, window_extra: 0,
+                instance, icon: null_mut(), cursor: null_mut(), background: BRUSH_BG,
+                menu_name: null(), class_name: class_name.as_ptr(),
             };
             if RegisterClassW(&class) == 0 {
                 return Err("Не удалось зарегистрировать класс окна".into());
             }
 
             let hwnd = CreateWindowExW(
-                0,
-                class_name.as_ptr(),
-                window_title.as_ptr(),
+                0, class_name.as_ptr(), window_title.as_ptr(),
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                820,
-                610,
-                null_mut(),
-                null_mut(),
-                instance,
-                null_mut(),
+                CW_USEDEFAULT, CW_USEDEFAULT, 1120, 790,
+                null_mut(), null_mut(), instance, null_mut(),
             );
             if hwnd.is_null() {
                 return Err("Не удалось создать окно KSZ Desktop".into());
             }
 
-            add_label(instance, hwnd, "KSZ DESKTOP", 32, 28, 720, 42);
-            add_label(
-                instance,
-                hwnd,
-                "DPI и VPN — независимые движки управления",
-                32,
-                78,
-                720,
-                28,
-            );
-            add_label(instance, hwnd, "РЕЖИМЫ РАБОТЫ", 32, 142, 720, 26);
-            add_label(
-                instance,
-                hwnd,
-                "DPI ONLY     — только Flowseal DPI",
-                48,
-                184,
-                680,
-                30,
-            );
-            add_label(
-                instance,
-                hwnd,
-                "DPI + VPN    — Flowseal и VPN вместе",
-                48,
-                226,
-                680,
-                30,
-            );
-            add_label(
-                instance,
-                hwnd,
-                "VPN ONLY     — только VPN-движок",
-                48,
-                268,
-                680,
-                30,
-            );
-            add_label(instance, hwnd, "СОСТОЯНИЕ", 32, 342, 720, 26);
-            add_label(
-                instance,
-                hwnd,
-                "Flowseal: обнаружение доступно; запуск ещё не подключён",
-                48,
-                382,
-                700,
-                28,
-            );
-            add_label(
-                instance,
-                hwnd,
-                "Mihomo: адаптер ещё не реализован",
-                48,
-                418,
-                700,
-                28,
-            );
-            add_label(instance, hwnd, "ДИАГНОСТИКА", 32, 462, 720, 26);
-            add_label(
-                instance,
-                hwnd,
-                "Единый файл диагностики: перезаписывается при каждом запуске",
-                48,
-                498,
-                740,
-                28,
-            );
-            add_label(
-                instance,
-                hwnd,
-                "PREVIEW BUILD — сетевые изменения и управление процессами отключены",
-                32,
-                548,
-                740,
-                30,
-            );
+            // Sidebar
+            add_text(instance, hwnd, 1, "K  K S Z", 26, 28, 205, 48, FONT_TITLE, false);
+            add_text(instance, hwnd, 2, "DESKTOP CONTROL", 29, 77, 190, 24, FONT_SMALL, false);
+            add_text(instance, hwnd, 3, "ОБЗОР", 30, 151, 190, 30, FONT_BODY, false);
+            add_text(instance, hwnd, 4, "ПРОФИЛИ", 30, 205, 190, 30, FONT_BODY, false);
+            add_text(instance, hwnd, 5, "ПОДПИСКИ", 30, 259, 190, 30, FONT_BODY, false);
+            add_text(instance, hwnd, 6, "ДИАГНОСТИКА", 30, 313, 190, 30, FONT_BODY, false);
+            add_text(instance, hwnd, 7, "НАСТРОЙКИ", 30, 367, 190, 30, FONT_BODY, false);
+            add_text(instance, hwnd, 8, "СИСТЕМА", 30, 610, 190, 22, FONT_SMALL, false);
+            add_text(instance, hwnd, 9, "Windows 10 / 11 · x64", 30, 640, 190, 26, FONT_SMALL, false);
+
+            // Main header
+            add_text(instance, hwnd, 20, "ПАНЕЛЬ УПРАВЛЕНИЯ", 270, 34, 570, 34, FONT_SMALL, false);
+            add_text(instance, hwnd, 21, "Добро пожаловать в KSZ", 270, 65, 690, 48, FONT_TITLE, false);
+            add_text(instance, hwnd, 22, "Раздельное управление DPI и VPN — в одном окне", 272, 119, 720, 28, FONT_BODY, false);
+
+            // Mode cards
+            add_text(instance, hwnd, 30, "РЕЖИМЫ РАБОТЫ", 270, 180, 400, 32, FONT_HEADING, false);
+            add_text(instance, hwnd, 31, "Выбор режима появится после подключения движков.", 270, 213, 720, 25, FONT_SMALL, false);
+            add_text(instance, hwnd, 32, "DPI ONLY\nFlowseal DPI\nТолько обход DPI", 270, 254, 245, 112, FONT_BODY, false);
+            add_text(instance, hwnd, 40, "DPI + VPN\nFlowseal + Mihomo\nСовместная работа двух движков", 530, 254, 245, 112, FONT_BODY, false);
+            add_text(instance, hwnd, 42, "VPN ONLY\nMihomo VPN\nБез запуска Flowseal", 790, 254, 245, 112, FONT_BODY, false);
+
+            // Engine status
+            add_text(instance, hwnd, 30, "СОСТОЯНИЕ ДВИЖКОВ", 270, 405, 430, 32, FONT_HEADING, false);
+            add_text(instance, hwnd, 40, "FLOWSEAL DPI\nОбнаружение установки: доступно\nЗапуск и остановка: пока не подключены", 270, 450, 365, 116, FONT_BODY, false);
+            add_text(instance, hwnd, 41, "MIHOMO VPN\nДвижок: ещё не подключён\nПодключение и управление: в разработке", 655, 450, 380, 116, FONT_BODY, false);
+
+            // Diagnostics strip and honest preview state
+            add_text(instance, hwnd, 50, "ДИАГНОСТИКА", 270, 610, 250, 30, FONT_HEADING, false);
+            add_text(instance, hwnd, 51, "Единый ksz.log · перезапись при запуске · DEBUG доступен в debug-сборке", 270, 646, 740, 30, FONT_SMALL, false);
+            add_text(instance, hwnd, 60, "ПРЕДПРОСМОТР 0.1.0  ·  СЕТЕВЫЕ ДЕЙСТВИЯ ОТКЛЮЧЕНЫ", 270, 704, 740, 26, FONT_SMALL, false);
 
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
@@ -262,9 +248,7 @@ mod windows_app {
                 if result == -1 {
                     return Err("Ошибка цикла обработки оконных сообщений".into());
                 }
-                if result == 0 {
-                    break;
-                }
+                if result == 0 { break; }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
@@ -275,17 +259,12 @@ mod windows_app {
 
 fn log_path() -> Result<std::path::PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| format!("current executable path: {e}"))?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| "executable directory is unavailable".to_string())?;
+    let dir = exe.parent().ok_or_else(|| "executable directory is unavailable".to_string())?;
     if dir.join("portable.flag").is_file() {
         return Ok(dir.join("data").join("logs").join("ksz.log"));
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        return Ok(std::path::PathBuf::from(local)
-            .join("KSZ")
-            .join("logs")
-            .join("ksz.log"));
+        return Ok(std::path::PathBuf::from(local).join("KSZ").join("logs").join("ksz.log"));
     }
     Ok(dir.join("data").join("logs").join("ksz.log"))
 }
@@ -303,14 +282,10 @@ fn main() {
     }
 
     std::panic::set_hook(Box::new(|info| {
-        let location = info
-            .location()
+        let location = info.location()
             .map(|loc| format!("{}:{}", loc.file(), loc.line()))
             .unwrap_or_else(|| "location unavailable".to_string());
-        logging::error(
-            "panic",
-            &format!("application panic at {location}; panic payload omitted"),
-        );
+        logging::error("panic", &format!("application panic at {location}; panic payload omitted"));
     }));
 
     #[cfg(windows)]
