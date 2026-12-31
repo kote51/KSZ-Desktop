@@ -33,7 +33,7 @@ mod windows_app {
     const COLOR_PANEL_ALT: u32 = 0x0032_302C;
     const COLOR_TEXT: u32 = 0x00F2_EDE5;
     const COLOR_MUTED: u32 = 0x00A9_A49B;
-    const COLOR_ACCENT: u32 = 0x00D6_8B_45;
+    const COLOR_ACCENT: u32 = 0x00D6_8B45;
     const COLOR_GREEN: u32 = 0x007A_CB91;
     const COLOR_AMBER: u32 = 0x006C_B7E8;
 
@@ -126,8 +126,8 @@ mod windows_app {
                 1..=9 | 100 => (COLOR_MUTED, COLOR_SIDEBAR, BRUSH_SIDEBAR),
                 101..=105 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
                 106..=107 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
-                20 | 21 | 22 => (COLOR_ACCENT, COLOR_PANEL, BRUSH_PANEL),
-                30 | 31 | 32 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
+                20..=22 => (COLOR_ACCENT, COLOR_PANEL, BRUSH_PANEL),
+                30..=32 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
                 40 | 41 => (COLOR_GREEN, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 42 => (COLOR_AMBER, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 50 | 51 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
@@ -158,6 +158,7 @@ mod windows_app {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn add_text(
         instance: Handle, parent: Handle, id: i32, value: &str,
         x: i32, y: i32, width: i32, height: i32, font: Handle, centered: bool,
