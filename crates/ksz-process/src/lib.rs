@@ -198,6 +198,38 @@ mod tests {
     }
 
     #[test]
+    fn stop_permission_never_allows_foreign_processes() {
+        let foreign = ProcessRecord {
+            pid: 42,
+            executable: PathBuf::from("C:/tools/winws2.exe"),
+            ownership: ProcessOwnership::Foreign,
+        };
+        assert!(!foreign.may_stop(StopPermission::OwnedOnly));
+        assert!(!foreign.may_stop(StopPermission::ExplicitlyAllowVerifiedAttached));
+    }
+
+    #[test]
+    fn attached_process_requires_explicit_stop_permission() {
+        let attached = ProcessRecord {
+            pid: 43,
+            executable: PathBuf::from("C:/tools/mihomo.exe"),
+            ownership: ProcessOwnership::AttachedVerified,
+        };
+        assert!(!attached.may_stop(StopPermission::OwnedOnly));
+        assert!(attached.may_stop(StopPermission::ExplicitlyAllowVerifiedAttached));
+    }
+
+    #[test]
+    fn owned_process_can_be_stopped_by_default_policy() {
+        let owned = ProcessRecord {
+            pid: 44,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+            ownership: ProcessOwnership::Owned,
+        };
+        assert!(owned.may_stop(StopPermission::OwnedOnly));
+    }
+
+    #[test]
     fn empty_executable_is_rejected() {
         let spec = ProcessSpec::new(PathBuf::new());
         let error = spec.spawn().unwrap_err();
