@@ -17,7 +17,9 @@ pub fn initialize(path: &Path) -> Result<(), String> {
     create_dir_all(parent).map_err(|e| format!("create log directory: {e}"))?;
     let file = open_session_file(path)?;
     let debug_enabled = cfg!(debug_assertions)
-        || std::env::var("KSZ_DEBUG").map(|value| value == "1").unwrap_or(false);
+        || std::env::var("KSZ_DEBUG")
+            .map(|value| value == "1")
+            .unwrap_or(false);
     DEBUG_ENABLED.store(debug_enabled, Ordering::Relaxed);
     FILE.set(Mutex::new(file))
         .map_err(|_| "logger is already initialized".to_string())?;
