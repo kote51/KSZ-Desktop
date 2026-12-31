@@ -3,6 +3,7 @@
 mod logging;
 
 #[cfg(windows)]
+#[rustfmt::skip]
 mod windows_app {
     use crate::logging;
     use std::ffi::c_void;
@@ -270,12 +271,17 @@ mod windows_app {
 
 fn log_path() -> Result<std::path::PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| format!("current executable path: {e}"))?;
-    let dir = exe.parent().ok_or_else(|| "executable directory is unavailable".to_string())?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "executable directory is unavailable".to_string())?;
     if dir.join("portable.flag").is_file() {
         return Ok(dir.join("data").join("logs").join("ksz.log"));
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        return Ok(std::path::PathBuf::from(local).join("KSZ").join("logs").join("ksz.log"));
+        return Ok(std::path::PathBuf::from(local)
+            .join("KSZ")
+            .join("logs")
+            .join("ksz.log"));
     }
     Ok(dir.join("data").join("logs").join("ksz.log"))
 }
@@ -293,10 +299,14 @@ fn main() {
     }
 
     std::panic::set_hook(Box::new(|info| {
-        let location = info.location()
+        let location = info
+            .location()
             .map(|loc| format!("{}:{}", loc.file(), loc.line()))
             .unwrap_or_else(|| "location unavailable".to_string());
-        logging::error("panic", &format!("application panic at {location}; panic payload omitted"));
+        logging::error(
+            "panic",
+            &format!("application panic at {location}; panic payload omitted"),
+        );
     }));
 
     #[cfg(windows)]
