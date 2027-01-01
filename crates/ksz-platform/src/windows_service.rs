@@ -76,10 +76,7 @@ pub enum ServiceProcessAssociation {
     /// SCM reports no process for this service.
     NoProcess { state: u32 },
     /// The PID exists and its image matches, but ownership remains unproven.
-    ImageMatchesOwnershipUnproven {
-        pid: u32,
-        creation_time_100ns: u64,
-    },
+    ImageMatchesOwnershipUnproven { pid: u32, creation_time_100ns: u64 },
     /// The PID exists, but its executable differs from the expected image.
     ImageMismatch {
         pid: u32,
