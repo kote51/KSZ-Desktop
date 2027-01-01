@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 pub mod windows_job;
-#[cfg(windows)]
-pub mod windows_process;
 
 /// How a process became visible to KSZ. Discovery alone never grants stop rights.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

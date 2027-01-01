@@ -1,8 +1,11 @@
 //! Read-only platform discovery primitives for KSZ Desktop.
 //!
-//! The initial implementation deliberately avoids Windows service control,
-//! process enumeration, driver installation, and network mutation. Those
-//! capabilities require separate identity and authorization layers.
+//! The crate owns OS-specific discovery and inspection APIs. The initial
+//! implementation is deliberately read-only: it does not control services,
+//! terminate processes, install drivers, or mutate network configuration.
+
+#[cfg(windows)]
+pub mod windows_process;
 
 use std::fs;
 use std::io;

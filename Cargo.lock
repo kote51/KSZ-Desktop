@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "ksz-platform"
 version = "0.1.0"
+dependencies = [
+ "ksz-process",
+]
 
 [[package]]
 name = "ksz-process"
