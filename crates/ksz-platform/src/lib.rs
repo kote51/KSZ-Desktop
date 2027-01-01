@@ -134,16 +134,15 @@ fn discover_batch_scripts(root: &Path) -> io::Result<Vec<FlowsealBatchScript>> {
             if kind.is_dir() {
                 pending.push(path);
             } else if kind.is_file()
-                && path.extension().and_then(|value| value.to_str())
+                && path
+                    .extension()
+                    .and_then(|value| value.to_str())
                     .is_some_and(|value| value.eq_ignore_ascii_case("bat"))
             {
                 let relative_path = path
                     .strip_prefix(root)
                     .map_err(|_| {
-                        io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "script escaped Flowseal root",
-                        )
+                        io::Error::new(io::ErrorKind::InvalidData, "script escaped Flowseal root")
                     })?
                     .to_path_buf();
                 scripts.push(FlowsealBatchScript {
