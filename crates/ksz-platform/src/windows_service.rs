@@ -81,8 +81,7 @@ pub fn inspect_service_status(name: &str) -> io::Result<WindowsServiceStatus> {
     let mut service_name: Vec<u16> = std::ffi::OsStr::new(name).encode_wide().collect();
     service_name.push(0);
 
-    let manager =
-        unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+    let manager = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
     if manager.is_null() {
         return Err(io::Error::last_os_error());
     }
@@ -129,8 +128,8 @@ mod tests {
 
     #[test]
     fn rejects_embedded_nul_in_service_name() {
-        let error = inspect_service_status("EventLog\0ignored")
-            .expect_err("embedded NUL must fail");
+        let error =
+            inspect_service_status("EventLog\0ignored").expect_err("embedded NUL must fail");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
