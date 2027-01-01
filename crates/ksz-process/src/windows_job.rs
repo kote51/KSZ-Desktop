@@ -117,3 +117,60 @@ impl Drop for WindowsJob {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::WindowsJob;
+    use crate::ProcessSpec;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    fn sleeper() -> ProcessSpec {
+        let powershell = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\\Windows"))
+            .join(r"System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+
+        ProcessSpec::new(powershell).args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep -Seconds 30",
+        ])
+    }
+
+    #[test]
+    fn closing_job_kills_only_its_assigned_child() {
+        let mut assigned = sleeper()
+            .spawn()
+            .expect("start KSZ-owned process for Job Object test");
+        let job = WindowsJob::assign(&assigned)
+            .expect("assign retained KSZ child handle to private Job Object");
+
+        let mut unassigned = sleeper()
+            .spawn()
+            .expect("start independent KSZ-owned process outside Job Object");
+
+        drop(job);
+
+        let assigned_exit = assigned
+            .wait_for_exit(Duration::from_secs(5))
+            .expect("wait for assigned child");
+        let unassigned_still_running = unassigned
+            .try_wait()
+            .expect("query unassigned child")
+            .is_none();
+
+        // Always clean up the test-owned process that was deliberately left outside.
+        let _ = unassigned.terminate(Duration::from_millis(100));
+
+        assert!(
+            assigned_exit.is_some(),
+            "closing the private Job Object must terminate its assigned child"
+        );
+        assert!(
+            unassigned_still_running,
+            "closing the Job Object must not terminate an unassigned child"
+        );
+    }
+}
