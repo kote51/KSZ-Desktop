@@ -30,8 +30,18 @@ pub struct FlowsealInstallation {
     pub windivert_library: Option<PathBuf>,
     /// Existing strategy/list directories, reported without modifying them.
     pub data_directories: Vec<PathBuf>,
+    /// Batch files found under the installation root; discovery never executes them.
+    pub batch_scripts: Vec<FlowsealBatchScript>,
     /// Executable size in bytes.
     pub executable_size: u64,
+}
+
+/// A discovered Flowseal BAT script. Paths are kept relative for safe display
+/// and are resolved against the detected installation root only at launch time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowsealBatchScript {
+    pub relative_path: PathBuf,
+    pub size_bytes: u64,
 }
 
 /// Read-only Flowseal installation probe.
@@ -80,12 +90,15 @@ impl FlowsealProbe {
             }
         }
 
+        let batch_scripts = discover_batch_scripts(&canonical_root)?;
+
         Ok(Some(FlowsealInstallation {
             root: canonical_root,
             executable,
             windivert_driver,
             windivert_library,
             data_directories,
+            batch_scripts,
             executable_size,
         }))
     }
@@ -105,6 +118,37 @@ impl FlowsealProbe {
         }
         Ok(found)
     }
+}
+
+fn discover_batch_scripts(root: &Path) -> io::Result<Vec<FlowsealBatchScript>> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut scripts = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() {
+                pending.push(path);
+            } else if kind.is_file()
+                && path.extension().and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case("bat"))
+            {
+                let relative_path = path.strip_prefix(root)
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "script escaped Flowseal root"))?
+                    .to_path_buf();
+                scripts.push(FlowsealBatchScript {
+                    size_bytes: entry.metadata()?.len(),
+                    relative_path,
+                });
+            }
+        }
+    }
+    scripts.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    Ok(scripts)
 }
 
 fn find_file(root: &Path, names: &[&str]) -> io::Result<Option<PathBuf>> {
@@ -170,6 +214,29 @@ mod tests {
         assert!(installation.windivert_driver.is_some());
         assert_eq!(installation.data_directories.len(), 1);
         assert!(lists.join("user-hosts.txt").exists());
+    }
+
+
+    #[test]
+    fn discovers_all_bat_scripts_recursively_without_executing_them() {
+        let temp = TestDirectory::new();
+        fs::write(temp.0.join("winws2.exe"), b"test executable").unwrap();
+        let nested = temp.0.join("bin").join("strategies");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(temp.0.join("start.bat"), b"@echo off").unwrap();
+        fs::write(nested.join("general.BAT"), b"@echo off").unwrap();
+        fs::write(nested.join("notes.txt"), b"not a script").unwrap();
+
+        let installation = FlowsealProbe::inspect(&temp.0)
+            .unwrap()
+            .expect("installation should be detected");
+
+        let paths: Vec<_> = installation.batch_scripts.iter()
+            .map(|script| script.relative_path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert_eq!(paths, vec!["bin/strategies/general.BAT", "start.bat"]);
+        assert!(installation.batch_scripts.iter().all(|script| script.size_bytes > 0));
+        assert!(temp.0.join("start.bat").is_file());
     }
 
     #[test]
