@@ -99,7 +99,8 @@ impl WindowsJob {
             return Err(io::Error::last_os_error());
         }
 
-        let assigned = unsafe { AssignProcessToJobObject(job.handle, process.raw_process_handle()) };
+        let assigned =
+            unsafe { AssignProcessToJobObject(job.handle, process.raw_process_handle()) };
         if assigned == 0 {
             return Err(io::Error::last_os_error());
         }
