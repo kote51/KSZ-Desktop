@@ -8,6 +8,7 @@ mod windows_app {
     use crate::logging;
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
+    use std::sync::OnceLock;
 
     type Handle = *mut c_void;
     type WParam = usize;
@@ -61,7 +62,7 @@ mod windows_app {
     static mut DIAGNOSTICS_OPEN_BUTTON: Handle = null_mut();
     static mut LOG_DIR_PTR: *const u16 = null();
     static mut FLOWSEAL_CONSOLE_CHECKBOX: Handle = null_mut();
-    static mut FLOWSEAL_CONSOLE_PREF_PATH: Option<std::path::PathBuf> = None;
+    static FLOWSEAL_CONSOLE_PREF_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 
     #[repr(C)]
     struct Point {
@@ -244,7 +245,7 @@ mod windows_app {
         }
         let checked = SendMessageW(FLOWSEAL_CONSOLE_CHECKBOX, BM_GETCHECK, 0, 0) as usize
             == BST_CHECKED;
-        let Some(path) = FLOWSEAL_CONSOLE_PREF_PATH.as_ref() else {
+        let Some(path) = FLOWSEAL_CONSOLE_PREF_PATH.get() else {
             logging::error("flowseal", "console preference path is unavailable");
             return;
         };
@@ -425,7 +426,7 @@ mod windows_app {
                     0,
                 );
             }
-            FLOWSEAL_CONSOLE_PREF_PATH = Some(console_pref_path);
+            let _ = FLOWSEAL_CONSOLE_PREF_PATH.set(console_pref_path);
 
             // Keep the log directory path alive for the ShellExecute action.
             let log_dir_wide = wide(log_dir.to_string_lossy().as_ref()).into_boxed_slice();
