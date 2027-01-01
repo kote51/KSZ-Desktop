@@ -66,6 +66,72 @@ pub struct WindowsServiceStatus {
     pub service_specific_exit_code: u32,
 }
 
+/// Read-only association result for a service-reported process.
+///
+/// Even an exact executable-path match does not prove that the process is
+/// exclusively owned by KSZ: Windows services may share a host process.
+/// This result must never be treated as authorization to stop the process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceProcessAssociation {
+    /// SCM reports no process for this service.
+    NoProcess { state: u32 },
+    /// The PID exists and its image matches, but ownership remains unproven.
+    ImageMatchesOwnershipUnproven {
+        pid: u32,
+        creation_time_100ns: u64,
+    },
+    /// The PID exists, but its executable differs from the expected image.
+    ImageMismatch {
+        pid: u32,
+        observed_executable: std::path::PathBuf,
+    },
+}
+
+/// Inspect the service PID and compare its executable with an expected image.
+///
+/// The function is strictly observational. It does not attach to, signal, or
+/// control the process. A matching image is deliberately not promoted to an
+/// owned/attached state because SCM PID data cannot prove service isolation.
+pub fn inspect_service_process_association(
+    name: &str,
+    expected_executable: &std::path::Path,
+) -> io::Result<ServiceProcessAssociation> {
+    let status = inspect_service_status(name)?;
+    if status.process_id == 0 {
+        return Ok(ServiceProcessAssociation::NoProcess {
+            state: status.state,
+        });
+    }
+
+    let expected = std::fs::canonicalize(expected_executable)?;
+    let observed = crate::windows_process::inspect_process_identity(status.process_id)?;
+    Ok(classify_service_process(status, &observed, &expected))
+}
+
+fn classify_service_process(
+    status: WindowsServiceStatus,
+    observed: &ksz_process::ProcessIdentity,
+    expected_executable: &std::path::Path,
+) -> ServiceProcessAssociation {
+    if status.process_id == 0 {
+        return ServiceProcessAssociation::NoProcess {
+            state: status.state,
+        };
+    }
+
+    if observed.pid == status.process_id && observed.executable == expected_executable {
+        ServiceProcessAssociation::ImageMatchesOwnershipUnproven {
+            pid: observed.pid,
+            creation_time_100ns: observed.creation_time_100ns,
+        }
+    } else {
+        ServiceProcessAssociation::ImageMismatch {
+            pid: status.process_id,
+            observed_executable: observed.executable.clone(),
+        }
+    }
+}
+
 /// Read a service's current status using SERVICE_QUERY_STATUS only.
 ///
 /// This does not prove that a process belongs to KSZ and grants no right to
@@ -119,6 +185,70 @@ pub fn inspect_service_status(name: &str) -> io::Result<WindowsServiceStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_service_pid_is_never_claimed_as_owned() {
+        let status = WindowsServiceStatus {
+            state: 1,
+            process_id: 0,
+            win32_exit_code: 0,
+            service_specific_exit_code: 0,
+        };
+        let observed = ksz_process::ProcessIdentity {
+            pid: 7,
+            creation_time_100ns: 10,
+            executable: std::path::PathBuf::from("C:/KSZ/engine.exe"),
+        };
+        assert_eq!(
+            classify_service_process(status, &observed, &observed.executable),
+            ServiceProcessAssociation::NoProcess { state: 1 }
+        );
+    }
+
+    #[test]
+    fn matching_service_image_still_does_not_prove_ownership() {
+        let status = WindowsServiceStatus {
+            state: 4,
+            process_id: 77,
+            win32_exit_code: 0,
+            service_specific_exit_code: 0,
+        };
+        let observed = ksz_process::ProcessIdentity {
+            pid: 77,
+            creation_time_100ns: 123,
+            executable: std::path::PathBuf::from("C:/KSZ/engine.exe"),
+        };
+        assert_eq!(
+            classify_service_process(status, &observed, &observed.executable),
+            ServiceProcessAssociation::ImageMatchesOwnershipUnproven {
+                pid: 77,
+                creation_time_100ns: 123,
+            }
+        );
+    }
+
+    #[test]
+    fn mismatched_service_image_is_not_claimed() {
+        let status = WindowsServiceStatus {
+            state: 4,
+            process_id: 77,
+            win32_exit_code: 0,
+            service_specific_exit_code: 0,
+        };
+        let observed = ksz_process::ProcessIdentity {
+            pid: 77,
+            creation_time_100ns: 123,
+            executable: std::path::PathBuf::from("C:/Windows/System32/svchost.exe"),
+        };
+        let expected = std::path::PathBuf::from("C:/KSZ/engine.exe");
+        assert_eq!(
+            classify_service_process(status, &observed, &expected),
+            ServiceProcessAssociation::ImageMismatch {
+                pid: 77,
+                observed_executable: observed.executable,
+            }
+        );
+    }
 
     #[test]
     fn rejects_empty_service_name() {
