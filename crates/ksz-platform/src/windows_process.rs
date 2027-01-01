@@ -122,7 +122,6 @@ pub fn revalidate_process_identity(expected: &ProcessIdentity) -> io::Result<boo
     Ok(expected.identifies_same_instance(&observed))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,8 +147,8 @@ mod tests {
 
     #[test]
     fn revalidation_rejects_stale_creation_time() {
-        let mut stale = inspect_process_identity(std::process::id())
-            .expect("inspect current process");
+        let mut stale =
+            inspect_process_identity(std::process::id()).expect("inspect current process");
         stale.creation_time_100ns = stale.creation_time_100ns.wrapping_add(1);
 
         assert!(
