@@ -47,7 +47,9 @@ struct ScHandle(Handle);
 impl Drop for ScHandle {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            unsafe { let _ = CloseServiceHandle(self.0); }
+            unsafe {
+                let _ = CloseServiceHandle(self.0);
+            }
         }
     }
 }
@@ -70,15 +72,17 @@ pub struct WindowsServiceStatus {
 /// stop or otherwise control it.
 pub fn inspect_service_status(name: &str) -> io::Result<WindowsServiceStatus> {
     if name.trim().is_empty() || name.contains('\0') {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid service name"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid service name",
+        ));
     }
 
     let mut service_name: Vec<u16> = std::ffi::OsStr::new(name).encode_wide().collect();
     service_name.push(0);
 
-    let manager = unsafe {
-        OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT)
-    };
+    let manager =
+        unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
     if manager.is_null() {
         return Err(io::Error::last_os_error());
     }
