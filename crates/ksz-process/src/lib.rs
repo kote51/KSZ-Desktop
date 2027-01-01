@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 pub mod windows_process;
+#[cfg(windows)]
+pub mod windows_job;
 
 /// How a process became visible to KSZ. Discovery alone never grants stop rights.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +173,22 @@ pub struct ManagedProcess {
 impl ManagedProcess {
     pub fn id(&self) -> u32 {
         self.child.id()
+    }
+
+    /// Assign this KSZ-owned child to a private Windows Job Object.
+    ///
+    /// Keep the returned job alive for the lifetime of the process. Closing
+    /// the job terminates processes assigned to it. Assignment can fail when
+    /// Windows job nesting or process policy disallows it.
+    #[cfg(windows)]
+    pub fn assign_to_job(&self) -> io::Result<windows_job::WindowsJob> {
+        windows_job::WindowsJob::assign(self)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn raw_process_handle(&self) -> *mut std::ffi::c_void {
+        use std::os::windows::io::AsRawHandle;
+        self.child.as_raw_handle() as *mut std::ffi::c_void
     }
 
     /// Returns the exit status if the process has exited, otherwise no status.
