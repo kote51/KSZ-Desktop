@@ -8,7 +8,7 @@ use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 
-use crate::ProcessIdentity;
+use ksz_process::ProcessIdentity;
 
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const IMAGE_PATH_CAPACITY: usize = 32_768;
