@@ -26,6 +26,10 @@ mod windows_app {
     const SW_SHOW: i32 = 5;
     const SW_HIDE: i32 = 0;
     const BS_PUSHBUTTON: u32 = 0x0000;
+    const BS_AUTOCHECKBOX: u32 = 0x0003;
+    const BM_GETCHECK: u32 = 0x00F0;
+    const BM_SETCHECK: u32 = 0x00F1;
+    const BST_CHECKED: usize = 1;
     const WS_TABSTOP: u32 = 0x0001_0000;
     const FW_NORMAL: i32 = 400;
     const FW_SEMIBOLD: i32 = 600;
@@ -56,6 +60,8 @@ mod windows_app {
     static mut PAGE_SETTINGS: Handle = null_mut();
     static mut DIAGNOSTICS_OPEN_BUTTON: Handle = null_mut();
     static mut LOG_DIR_PTR: *const u16 = null();
+    static mut FLOWSEAL_CONSOLE_CHECKBOX: Handle = null_mut();
+    static mut FLOWSEAL_CONSOLE_PREF_PATH: Option<std::path::PathBuf> = None;
 
     #[repr(C)]
     struct Point {
@@ -174,6 +180,7 @@ mod windows_app {
                     303 => show_page(3),
                     304 => show_page(4),
                     400 => open_log_folder(),
+                    500 => save_flowseal_console_preference(),
                     _ => {}
                 }
                 0
@@ -229,6 +236,23 @@ mod windows_app {
             260, 155, 820, 555, parent, id as usize as Handle,
             instance, null_mut(),
         )
+    }
+
+    unsafe fn save_flowseal_console_preference() {
+        if FLOWSEAL_CONSOLE_CHECKBOX.is_null() {
+            return;
+        }
+        let checked = SendMessageW(FLOWSEAL_CONSOLE_CHECKBOX, BM_GETCHECK, 0, 0) as usize
+            == BST_CHECKED;
+        let Some(path) = FLOWSEAL_CONSOLE_PREF_PATH.as_ref() else {
+            logging::error("flowseal", "console preference path is unavailable");
+            return;
+        };
+        let value = if checked { "separate" } else { "embedded" };
+        match std::fs::write(path, value) {
+            Ok(()) => logging::info("flowseal", &format!("BAT console preference saved: {value}")),
+            Err(error) => logging::error("flowseal", &format!("cannot save BAT console preference: {error}")),
+        }
     }
 
     unsafe fn open_log_folder() {
@@ -378,6 +402,30 @@ mod windows_app {
             add_text(instance, PAGE_SETTINGS, 165, "Режим экономии ресурсов, ограничение фоновых проверок и отключение анимации — в плане реализации.", 20, 290, 740, 56, FONT_BODY, false);
             add_text(instance, PAGE_SETTINGS, 166, "СЕТЕВАЯ БЕЗОПАСНОСТЬ", 20, 390, 400, 28, FONT_SMALL, false);
             add_text(instance, PAGE_SETTINGS, 167, "Эта сборка не запускает движки и не меняет маршруты, DNS, прокси или службы Windows.", 20, 430, 740, 50, FONT_BODY, false);
+
+            // Persist the preferred BAT console mode. Execution remains disabled
+            // until the supervised runner is implemented.
+            add_text(instance, PAGE_SETTINGS, 168, "FLOWSEAL · РЕЖИМ КОНСОЛИ BAT", 20, 510, 500, 28, FONT_SMALL, false);
+            let console_pref_path = log_dir.join("flowseal-console-mode.txt");
+            let separate_console = std::fs::read_to_string(&console_pref_path)
+                .map(|value| value.trim().eq_ignore_ascii_case("separate"))
+                .unwrap_or(false);
+            let checkbox_text = wide("Открывать BAT в отдельном окне консоли (иначе — встроенный вывод KSZ)");
+            FLOWSEAL_CONSOLE_CHECKBOX = CreateWindowExW(
+                0, wide("BUTTON").as_ptr(), checkbox_text.as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+                20, 548, 740, 34, hwnd, 500usize as Handle, instance, null_mut(),
+            );
+            if !FLOWSEAL_CONSOLE_CHECKBOX.is_null() {
+                SendMessageW(FLOWSEAL_CONSOLE_CHECKBOX, 0x0030, FONT_BODY as usize, 1);
+                SendMessageW(
+                    FLOWSEAL_CONSOLE_CHECKBOX,
+                    BM_SETCHECK,
+                    if separate_console { BST_CHECKED } else { 0 },
+                    0,
+                );
+            }
+            FLOWSEAL_CONSOLE_PREF_PATH = Some(console_pref_path);
 
             // Keep the log directory path alive for the ShellExecute action.
             let log_dir_wide = wide(log_dir.to_string_lossy().as_ref()).into_boxed_slice();
