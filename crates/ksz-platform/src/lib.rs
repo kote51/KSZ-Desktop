@@ -300,7 +300,10 @@ mod tests {
         let script = installation.batch_scripts.first().unwrap();
 
         let resolved = FlowsealProbe::resolve_batch_script(&installation, script).unwrap();
-        assert_eq!(resolved, fs::canonicalize(temp.0.join("start.bat")).unwrap());
+        assert_eq!(
+            resolved,
+            fs::canonicalize(temp.0.join("start.bat")).unwrap()
+        );
     }
 
     #[test]
