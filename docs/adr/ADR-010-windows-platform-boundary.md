@@ -13,7 +13,9 @@ Windows types to callers.
 
 Move read-only Windows process identity inspection and revalidation into
 `ksz-platform::windows_process`. The module returns the platform-neutral
-`ksz-process::ProcessIdentity` value. The platform crate may depend on the
+`ksz-process::ProcessIdentity` value. Add query-only Service Control Manager
+status inspection in `ksz-platform::windows_service`; it must not expose
+service-control operations. The platform crate may depend on the
 process contract crate, but the process runtime must not depend on the platform
 crate.
 

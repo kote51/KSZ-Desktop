@@ -7,6 +7,9 @@
 #[cfg(windows)]
 pub mod windows_process;
 
+#[cfg(windows)]
+pub mod windows_service;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
