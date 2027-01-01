@@ -103,6 +103,47 @@ impl FlowsealProbe {
         }))
     }
 
+    /// Resolve a previously discovered script immediately before launch.
+    ///
+    /// The path is canonicalized again to reject stale entries, traversal,
+    /// symlink escapes, and files that were replaced after discovery.
+    pub fn resolve_batch_script(
+        installation: &FlowsealInstallation,
+        script: &FlowsealBatchScript,
+    ) -> io::Result<PathBuf> {
+        if script.relative_path.as_os_str().is_empty()
+            || script.relative_path.is_absolute()
+            || script.relative_path.components().any(|component| {
+                matches!(
+                    component,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+            || !script
+                .relative_path
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("bat"))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Flowseal batch script path",
+            ));
+        }
+
+        let candidate = installation.root.join(&script.relative_path);
+        let canonical = fs::canonicalize(candidate)?;
+        if !canonical.starts_with(&installation.root) || !canonical.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Flowseal batch script escaped its installation root",
+            ));
+        }
+        Ok(canonical)
+    }
+
     /// Inspect several user-supplied roots. Missing or unsupported roots are
     /// skipped; inaccessible roots return an error rather than being hidden.
     pub fn discover<I, P>(roots: I) -> io::Result<Vec<FlowsealInstallation>>
@@ -246,6 +287,37 @@ mod tests {
             .iter()
             .all(|script| script.size_bytes > 0));
         assert!(temp.0.join("start.bat").is_file());
+    }
+
+    #[test]
+    fn resolves_only_discovered_batch_scripts_inside_flowseal_root() {
+        let temp = TestDirectory::new();
+        fs::write(temp.0.join("winws2.exe"), b"test executable").unwrap();
+        fs::write(temp.0.join("start.bat"), b"@echo off").unwrap();
+        let installation = FlowsealProbe::inspect(&temp.0)
+            .unwrap()
+            .expect("installation should be detected");
+        let script = installation.batch_scripts.first().unwrap();
+
+        let resolved = FlowsealProbe::resolve_batch_script(&installation, script).unwrap();
+        assert_eq!(resolved, fs::canonicalize(temp.0.join("start.bat")).unwrap());
+    }
+
+    #[test]
+    fn rejects_batch_script_path_traversal() {
+        let temp = TestDirectory::new();
+        fs::write(temp.0.join("winws2.exe"), b"test executable").unwrap();
+        let installation = FlowsealProbe::inspect(&temp.0)
+            .unwrap()
+            .expect("installation should be detected");
+        let traversal = FlowsealBatchScript {
+            relative_path: PathBuf::from("../outside.bat"),
+            size_bytes: 0,
+        };
+
+        let error = FlowsealProbe::resolve_batch_script(&installation, &traversal)
+            .expect_err("traversal must be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]
