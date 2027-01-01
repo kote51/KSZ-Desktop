@@ -208,6 +208,9 @@ mod windows_app {
         if !DIAGNOSTICS_OPEN_BUTTON.is_null() {
             ShowWindow(DIAGNOSTICS_OPEN_BUTTON, if page == 3 { SW_SHOW } else { SW_HIDE });
         }
+        if !FLOWSEAL_CONSOLE_CHECKBOX.is_null() {
+            ShowWindow(FLOWSEAL_CONSOLE_CHECKBOX, if page == 4 { SW_SHOW } else { SW_HIDE });
+        }
         logging::debug("ui", &format!("navigation page={page}"));
     }
 
