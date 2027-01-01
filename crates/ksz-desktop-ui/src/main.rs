@@ -405,7 +405,7 @@ mod windows_app {
 
             // Persist the preferred BAT console mode. Execution remains disabled
             // until the supervised runner is implemented.
-            add_text(instance, PAGE_SETTINGS, 168, "FLOWSEAL · РЕЖИМ КОНСОЛИ BAT", 20, 510, 500, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_SETTINGS, 168, "FLOWSEAL · РЕЖИМ КОНСОЛИ BAT", 20, 465, 500, 28, FONT_SMALL, false);
             let console_pref_path = log_dir.join("flowseal-console-mode.txt");
             let separate_console = std::fs::read_to_string(&console_pref_path)
                 .map(|value| value.trim().eq_ignore_ascii_case("separate"))
@@ -414,7 +414,7 @@ mod windows_app {
             FLOWSEAL_CONSOLE_CHECKBOX = CreateWindowExW(
                 0, wide("BUTTON").as_ptr(), checkbox_text.as_ptr(),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
-                20, 548, 740, 34, hwnd, 500usize as Handle, instance, null_mut(),
+                20, 503, 740, 34, hwnd, 500usize as Handle, instance, null_mut(),
             );
             if !FLOWSEAL_CONSOLE_CHECKBOX.is_null() {
                 SendMessageW(FLOWSEAL_CONSOLE_CHECKBOX, 0x0030, FONT_BODY as usize, 1);
