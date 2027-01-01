@@ -137,8 +137,14 @@ fn discover_batch_scripts(root: &Path) -> io::Result<Vec<FlowsealBatchScript>> {
                 && path.extension().and_then(|value| value.to_str())
                     .is_some_and(|value| value.eq_ignore_ascii_case("bat"))
             {
-                let relative_path = path.strip_prefix(root)
-                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "script escaped Flowseal root"))?
+                let relative_path = path
+                    .strip_prefix(root)
+                    .map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "script escaped Flowseal root",
+                        )
+                    })?
                     .to_path_buf();
                 scripts.push(FlowsealBatchScript {
                     size_bytes: entry.metadata()?.len(),
@@ -216,7 +222,6 @@ mod tests {
         assert!(lists.join("user-hosts.txt").exists());
     }
 
-
     #[test]
     fn discovers_all_bat_scripts_recursively_without_executing_them() {
         let temp = TestDirectory::new();
@@ -231,11 +236,16 @@ mod tests {
             .unwrap()
             .expect("installation should be detected");
 
-        let paths: Vec<_> = installation.batch_scripts.iter()
+        let paths: Vec<_> = installation
+            .batch_scripts
+            .iter()
             .map(|script| script.relative_path.to_string_lossy().replace('\\', "/"))
             .collect();
         assert_eq!(paths, vec!["bin/strategies/general.BAT", "start.bat"]);
-        assert!(installation.batch_scripts.iter().all(|script| script.size_bytes > 0));
+        assert!(installation
+            .batch_scripts
+            .iter()
+            .all(|script| script.size_bytes > 0));
         assert!(temp.0.join("start.bat").is_file());
     }
 
