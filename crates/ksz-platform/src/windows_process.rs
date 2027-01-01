@@ -121,3 +121,40 @@ pub fn revalidate_process_identity(expected: &ProcessIdentity) -> io::Result<boo
     let observed = inspect_process_identity(expected.pid)?;
     Ok(expected.identifies_same_instance(&observed))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_pid_zero_without_opening_a_process() {
+        let error = inspect_process_identity(0).expect_err("PID zero must be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn inspects_and_revalidates_the_current_process_instance() {
+        let pid = std::process::id();
+        let identity = inspect_process_identity(pid).expect("inspect current process");
+
+        assert_eq!(identity.pid, pid);
+        assert!(identity.executable.is_absolute());
+        assert!(
+            revalidate_process_identity(&identity).expect("revalidate current process"),
+            "the current process identity must still match"
+        );
+    }
+
+    #[test]
+    fn revalidation_rejects_stale_creation_time() {
+        let mut stale = inspect_process_identity(std::process::id())
+            .expect("inspect current process");
+        stale.creation_time_100ns = stale.creation_time_100ns.wrapping_add(1);
+
+        assert!(
+            !revalidate_process_identity(&stale).expect("revalidate stale identity"),
+            "a stale creation timestamp must invalidate the observation"
+        );
+    }
+}
