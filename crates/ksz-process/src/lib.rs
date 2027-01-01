@@ -188,7 +188,7 @@ impl ManagedProcess {
     #[cfg(windows)]
     pub(crate) fn raw_process_handle(&self) -> *mut std::ffi::c_void {
         use std::os::windows::io::AsRawHandle;
-        self.child.as_raw_handle() as *mut std::ffi::c_void
+        self.child.as_raw_handle()
     }
 
     /// Returns the exit status if the process has exited, otherwise no status.
