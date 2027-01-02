@@ -396,7 +396,7 @@ mod windows_app {
         let text = if error {
             format!("○ {name} · проверка недоступна")
         } else if let Some(pid) = pid {
-            format!("● {name} · PID {pid} · трафик не проверен")
+            format!("● {name} · PID {pid}")
         } else {
             format!("○ {name} · процесс не запущен")
         };
