@@ -171,8 +171,8 @@ mod windows_app {
         unsafe {
             match id {
                 1..=9 | 100 => (COLOR_MUTED, COLOR_SIDEBAR, BRUSH_SIDEBAR),
+                122..=127 | 106..=107 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 101..=105 | 110..=114 | 120..=168 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
-                106..=107 | 122..=127 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 20..=22 => (COLOR_ACCENT, COLOR_PANEL, BRUSH_PANEL),
                 30..=32 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
                 40 | 41 => (COLOR_GREEN, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
