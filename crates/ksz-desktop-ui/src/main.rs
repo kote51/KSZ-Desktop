@@ -196,6 +196,16 @@ mod windows_app {
                 SetBkColor(w_param as Handle, background);
                 brush as LResult
             }
+            // Child controls notify their immediate parent (this page host),
+            // not the top-level window. Forward commands to the main handler.
+            WM_COMMAND => {
+                let parent = GetParent(hwnd);
+                if !parent.is_null() {
+                    SendMessageW(parent, message, w_param, l_param)
+                } else {
+                    0
+                }
+            }
             _ => DefWindowProcW(hwnd, message, w_param, l_param),
         }
     }
