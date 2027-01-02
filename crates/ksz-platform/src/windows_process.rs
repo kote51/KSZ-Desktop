@@ -12,6 +12,8 @@ use ksz_process::ProcessIdentity;
 
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const IMAGE_PATH_CAPACITY: usize = 32_768;
+const PROCESS_LIST_INITIAL_CAPACITY: usize = 4096;
+const PROCESS_LIST_MAX_CAPACITY: usize = 65_536;
 
 type Handle = *mut c_void;
 type Bool = i32;
@@ -20,6 +22,11 @@ type Bool = i32;
 struct FileTime {
     low_date_time: u32,
     high_date_time: u32,
+}
+
+#[link(name = "psapi")]
+extern "system" {
+    fn EnumProcesses(process_ids: *mut u32, bytes: u32, bytes_needed: *mut u32) -> Bool;
 }
 
 #[link(name = "kernel32")]
@@ -112,6 +119,51 @@ pub fn inspect_process_identity(pid: u32) -> io::Result<ProcessIdentity> {
         creation_time_100ns,
         executable,
     })
+}
+
+
+/// Find running processes by executable filename using read-only process queries.
+/// Processes that deny query access are skipped; an enumeration failure is returned.
+pub fn find_running_images(names: &[&str]) -> io::Result<Vec<ProcessIdentity>> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut process_ids = vec![0u32; PROCESS_LIST_INITIAL_CAPACITY];
+    loop {
+        let mut bytes_needed = 0u32;
+        let capacity_bytes = (process_ids.len() * std::mem::size_of::<u32>()) as u32;
+        let ok = unsafe {
+            EnumProcesses(process_ids.as_mut_ptr(), capacity_bytes, &mut bytes_needed)
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if bytes_needed < capacity_bytes {
+            process_ids.truncate(bytes_needed as usize / std::mem::size_of::<u32>());
+            break;
+        }
+        if process_ids.len() >= PROCESS_LIST_MAX_CAPACITY {
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                "process list exceeded the safe inspection limit",
+            ));
+        }
+        process_ids.resize((process_ids.len() * 2).min(PROCESS_LIST_MAX_CAPACITY), 0);
+    }
+
+    let mut matches = Vec::new();
+    for pid in process_ids.into_iter().filter(|pid| *pid != 0) {
+        let Ok(identity) = inspect_process_identity(pid) else {
+            continue;
+        };
+        let Some(filename) = identity.executable.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if names.iter().any(|name| filename.eq_ignore_ascii_case(name)) {
+            matches.push(identity);
+        }
+    }
+    Ok(matches)
 }
 
 /// Re-open the PID and compare fresh OS evidence immediately before control.
