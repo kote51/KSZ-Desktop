@@ -377,6 +377,7 @@ impl ManagedOutputProcess {
     /// Assign this KSZ-owned child to a private Windows Job Object.
     #[cfg(windows)]
     pub fn assign_to_job(&self) -> io::Result<windows_job::WindowsJob> {
+        use std::os::windows::io::AsRawHandle;
         windows_job::WindowsJob::assign_handle(self.child.as_raw_handle())
     }
 
