@@ -831,10 +831,10 @@ mod windows_app {
                     }
                 }
             }
-            FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить дополнительный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
+            FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить доп. BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
             if !FLOWSEAL_VALIDATE_BUTTON.is_null() { SendMessageW(FLOWSEAL_VALIDATE_BUTTON, 0x0030, FONT_BODY as usize, 1); }
             logging::info("flowseal", &format!("read-only discovery complete; selectable BAT scripts={choices_count}"));
-            FLOWSEAL_LAUNCH_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Запустить дополнительный BAT-сценарий").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 565, 220, 38, PAGE_PROFILES, 502usize as Handle, instance, null_mut());
+            FLOWSEAL_LAUNCH_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Запустить доп. BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 565, 220, 38, PAGE_PROFILES, 502usize as Handle, instance, null_mut());
             if !FLOWSEAL_LAUNCH_BUTTON.is_null() { SendMessageW(FLOWSEAL_LAUNCH_BUTTON, 0x0030, FONT_BODY as usize, 1); }
             FLOWSEAL_SERVICE_MENU_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide(if service_available { "Открыть управление Flowseal (service.bat)" } else { "service.bat не найден" }).as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 20, 565, 490, 38, PAGE_PROFILES, 503usize as Handle, instance, null_mut());
             if !FLOWSEAL_SERVICE_MENU_BUTTON.is_null() {
