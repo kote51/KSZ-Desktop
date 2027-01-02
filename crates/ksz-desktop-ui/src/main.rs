@@ -120,11 +120,39 @@ mod windows_app {
     static mut PROFILE_COMBO: Handle = null_mut();
     static mut PROFILE_STATUS_LABEL: Handle = null_mut();
     static mut PROFILE_IMPORT_PATH: Handle = null_mut();
+    static mut PROFILE_BROWSE_BUTTON: Handle = null_mut();
 
     #[repr(C)]
     struct Point {
         x: i32,
         y: i32,
+    }
+
+    #[repr(C)]
+    struct OpenFileNameW {
+        struct_size: u32,
+        owner: Handle,
+        instance: Handle,
+        filter: *const u16,
+        custom_filter: *mut u16,
+        max_custom_filter: u32,
+        filter_index: u32,
+        file: *mut u16,
+        max_file: u32,
+        file_title: *mut u16,
+        max_file_title: u32,
+        initial_dir: *const u16,
+        title: *const u16,
+        flags: u32,
+        file_offset: u16,
+        file_extension: u16,
+        default_extension: *const u16,
+        custom_data: isize,
+        hook: Option<unsafe extern "system" fn(Handle, u32, WParam, LParam) -> u32>,
+        template_name: *const u16,
+        reserved: *mut c_void,
+        reserved_value: u32,
+        flags_ex: u32,
     }
 
     #[repr(C)]
@@ -152,6 +180,11 @@ mod windows_app {
         background: Handle,
         menu_name: *const u16,
         class_name: *const u16,
+    }
+
+    #[link(name = "comdlg32")]
+    unsafe extern "system" {
+        fn GetOpenFileNameW(file_name: *mut OpenFileNameW) -> i32;
     }
 
     #[link(name = "user32")]
@@ -229,6 +262,10 @@ mod windows_app {
             output_len: i32,
         ) -> i32;
     }
+
+    const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+    const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+    const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
 
     const CP_ACP: u32 = 0;
     const CP_OEMCP: u32 = 1;
@@ -347,6 +384,7 @@ mod windows_app {
                     500 => save_flowseal_console_preference(),
                     505 => save_resource_saver_preference(),
                     506 => import_profile_from_path(),
+                    511 => browse_profile_yaml(),
                     507 => show_selected_profile(),
                     501 => validate_selected_flowseal_script(),
                     502 => launch_selected_flowseal_script(),
@@ -545,6 +583,9 @@ mod windows_app {
         if !PROFILE_IMPORT_PATH.is_null() {
             ShowWindow(PROFILE_IMPORT_PATH, if page == 2 { SW_SHOW } else { SW_HIDE });
         }
+        if !PROFILE_BROWSE_BUTTON.is_null() {
+            ShowWindow(PROFILE_BROWSE_BUTTON, if page == 2 { SW_SHOW } else { SW_HIDE });
+        }
         if !FLOWSEAL_SCRIPT_COMBO.is_null() {
             ShowWindow(FLOWSEAL_SCRIPT_COMBO, if page == 1 { SW_SHOW } else { SW_HIDE });
         }
@@ -635,6 +676,45 @@ mod windows_app {
         } else { "Список профилей недоступен.".to_string() };
         let value = wide(&message);
         SetWindowTextW(PROFILE_STATUS_LABEL, value.as_ptr());
+    }
+
+    unsafe fn browse_profile_yaml() {
+        if PROFILE_IMPORT_PATH.is_null() { return; }
+        let mut file_buffer = vec![0u16; 32768];
+        let filter = wide("YAML files (*.yaml;*.yml)\\0*.yaml;*.yml\\0All files (*.*)\\0*.*\\0\\0");
+        let title = wide("Выберите конфигурацию Mihomo");
+        let mut dialog = OpenFileNameW {
+            struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+            owner: MAIN_WINDOW,
+            instance: null_mut(),
+            filter: filter.as_ptr(),
+            custom_filter: null_mut(),
+            max_custom_filter: 0,
+            filter_index: 1,
+            file: file_buffer.as_mut_ptr(),
+            max_file: file_buffer.len() as u32,
+            file_title: null_mut(),
+            max_file_title: 0,
+            initial_dir: null(),
+            title: title.as_ptr(),
+            flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+            file_offset: 0,
+            file_extension: 0,
+            default_extension: null(),
+            custom_data: 0,
+            hook: None,
+            template_name: null(),
+            reserved: null_mut(),
+            reserved_value: 0,
+            flags_ex: 0,
+        };
+        if GetOpenFileNameW(&mut dialog) != 0 {
+            let end = file_buffer.iter().position(|unit| *unit == 0).unwrap_or(file_buffer.len());
+            let path = String::from_utf16_lossy(&file_buffer[..end]);
+            let value = wide(&path);
+            SetWindowTextW(PROFILE_IMPORT_PATH, value.as_ptr());
+            logging::info("profiles", "YAML file selected in file picker");
+        }
     }
 
     unsafe fn import_profile_from_path() {
@@ -1352,6 +1432,7 @@ mod windows_app {
                 SetWindowTheme(PROFILE_COMBO, empty.as_ptr(), empty.as_ptr());
                 SendMessageW(PROFILE_COMBO, 0x0030, FONT_BODY as usize, 1);
                 populate_profile_combo();
+                show_selected_profile();
             }
             PROFILE_STATUS_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Выбор профиля не запускает и не применяет конфигурацию.").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 330, 740, 52, PAGE_PROFILES, 509usize as Handle, instance, null_mut());
             if !PROFILE_STATUS_LABEL.is_null() { SendMessageW(PROFILE_STATUS_LABEL, 0x0030, FONT_SMALL as usize, 1); }
@@ -1471,14 +1552,16 @@ mod windows_app {
             add_text(instance, PAGE_SUBSCRIPTIONS, 141, "Единая точка добавления VPN-ссылок и подписок.", 20, 72, 700, 30, FONT_BODY, false);
             add_text(instance, PAGE_SUBSCRIPTIONS, 142, "ПОДДЕРЖИВАЕМЫЕ ФОРМАТЫ", 20, 140, 400, 28, FONT_SMALL, false);
             add_text(instance, PAGE_SUBSCRIPTIONS, 143, "Импорт локального YAML-профиля (до 4 МиБ). Укажи полный путь к файлу:", 20, 182, 740, 42, FONT_BODY, false);
-            PROFILE_IMPORT_PATH = CreateWindowExW(0, wide("EDIT").as_ptr(), wide("").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 20, 235, 600, 34, PAGE_SUBSCRIPTIONS, 508usize as Handle, instance, null_mut());
+            PROFILE_IMPORT_PATH = CreateWindowExW(0, wide("EDIT").as_ptr(), wide("").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 20, 235, 475, 34, PAGE_SUBSCRIPTIONS, 508usize as Handle, instance, null_mut());
             if !PROFILE_IMPORT_PATH.is_null() {
                 let empty = wide("");
                 SetWindowTheme(PROFILE_IMPORT_PATH, empty.as_ptr(), empty.as_ptr());
                 SendMessageW(PROFILE_IMPORT_PATH, 0x0030, FONT_BODY as usize, 1);
             }
-            add_button(instance, PAGE_SUBSCRIPTIONS, 506, "Импортировать YAML", 635, 235, 170, 34, FONT_BODY);
-            add_text(instance, PAGE_SUBSCRIPTIONS, 144, "Профиль сохраняется локально. YAML пока не валидируется ядром Mihomo и не запускается.", 20, 292, 740, 54, FONT_SMALL, false);
+            PROFILE_BROWSE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Обзор…").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 505, 235, 115, 34, PAGE_SUBSCRIPTIONS, 511usize as Handle, instance, null_mut());
+            if !PROFILE_BROWSE_BUTTON.is_null() { let empty = wide(""); SetWindowTheme(PROFILE_BROWSE_BUTTON, empty.as_ptr(), empty.as_ptr()); SendMessageW(PROFILE_BROWSE_BUTTON, 0x0030, FONT_BODY as usize, 1); }
+            add_button(instance, PAGE_SUBSCRIPTIONS, 506, "Импортировать YAML", 630, 235, 175, 34, FONT_BODY);
+            add_text(instance, PAGE_SUBSCRIPTIONS, 144, "Профиль сохраняется в локальном хранилище. YAML пока не валидируется ядром Mihomo и не запускается.", 20, 292, 740, 54, FONT_SMALL, false);
             add_text(instance, PAGE_SUBSCRIPTIONS, 145, "Подписки по URL и автоматическое обновление будут отдельным этапом.", 20, 370, 740, 36, FONT_SMALL, false);
 
             // Diagnostics page: real action opens the active log directory.
