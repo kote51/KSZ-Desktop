@@ -80,7 +80,9 @@ mod windows_app {
     static mut FLOWSEAL_STATUS_LABEL: Handle = null_mut();
     static mut DPI_STATUS_LABEL: Handle = null_mut();
     static mut MIHOMO_STATUS_LABEL: Handle = null_mut();
-    static ENGINE_PROCESS_SNAPSHOT: OnceLock<Mutex<Option<(std::time::Instant, Result<[Option<u32>; 3], String>)>>> = OnceLock::new();
+    type EngineProcessSnapshot = Result<[Option<u32>; 3], String>;
+    type CachedEngineProcessSnapshot = Option<(std::time::Instant, EngineProcessSnapshot)>;
+    static ENGINE_PROCESS_SNAPSHOT: OnceLock<Mutex<CachedEngineProcessSnapshot>> = OnceLock::new();
     static mut NETWORK_GRAPH_LABEL: Handle = null_mut();
     static mut NETWORK_RATE_LABEL: Handle = null_mut();
     static mut ANIMATION_FRAME: usize = 0;
