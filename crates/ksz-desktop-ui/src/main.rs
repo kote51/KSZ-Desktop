@@ -1228,14 +1228,14 @@ mod windows_app {
                 Ok(store) => {
                     let _ = PROFILE_STORE.set(store);
                     match PROFILE_STORE.get().expect("profile store initialized").list() {
-                        Ok(profiles) if profiles.is_empty() => format!("Хранилище готово: {}\\nПока нет сохранённых профилей. Импорт будет подключён следующим шагом.", profile_root.display()),
+                        Ok(profiles) if profiles.is_empty() => format!("Хранилище готово: {}\nПока нет сохранённых профилей. Импорт будет подключён следующим шагом.", profile_root.display()),
                         Ok(profiles) => {
                             let mut lines = vec![format!("Профилей: {}", profiles.len())];
                             for profile in profiles.iter().take(12) {
                                 lines.push(format!("• {} · {} байт", profile.name, profile.config_bytes));
                             }
                             if profiles.len() > 12 { lines.push("Показаны первые 12 профилей.".to_string()); }
-                            lines.join("\\n")
+                            lines.join("\n")
                         }
                         Err(error) => format!("Не удалось прочитать список профилей: {error}"),
                     }
