@@ -121,7 +121,6 @@ pub fn inspect_process_identity(pid: u32) -> io::Result<ProcessIdentity> {
     })
 }
 
-
 /// Find running processes by executable filename using read-only process queries.
 /// Processes that deny query access are skipped; an enumeration failure is returned.
 pub fn find_running_images(names: &[&str]) -> io::Result<Vec<ProcessIdentity>> {
@@ -132,9 +131,8 @@ pub fn find_running_images(names: &[&str]) -> io::Result<Vec<ProcessIdentity>> {
     loop {
         let mut bytes_needed = 0u32;
         let capacity_bytes = (process_ids.len() * std::mem::size_of::<u32>()) as u32;
-        let ok = unsafe {
-            EnumProcesses(process_ids.as_mut_ptr(), capacity_bytes, &mut bytes_needed)
-        };
+        let ok =
+            unsafe { EnumProcesses(process_ids.as_mut_ptr(), capacity_bytes, &mut bytes_needed) };
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
