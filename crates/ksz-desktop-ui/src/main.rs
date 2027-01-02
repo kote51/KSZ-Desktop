@@ -565,7 +565,7 @@ mod windows_app {
                     match process.assign_to_job() {
                         Ok(job) => {
                             match FLOWSEAL_PROCESS_JOBS.get_or_init(|| Mutex::new(Vec::new())).lock() {
-                                Ok(mut jobs) => jobs.push(job),
+                                Ok(mut jobs) => jobs.push((pid, job)),
                                 Err(_) => {
                                     logging::error("flowseal", "cannot retain process Job Object; aborting launch and closing the Job Object");
                                     drop(job);
