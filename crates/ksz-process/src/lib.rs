@@ -374,6 +374,12 @@ impl ManagedOutputProcess {
         self.child.id()
     }
 
+    /// Assign this KSZ-owned child to a private Windows Job Object.
+    #[cfg(windows)]
+    pub fn assign_to_job(&self) -> io::Result<windows_job::WindowsJob> {
+        windows_job::WindowsJob::assign_handle(self.child.as_raw_handle())
+    }
+
     /// Return the next available output chunk without blocking.
     pub fn try_recv_output(&self) -> Result<ProcessOutputChunk, std::sync::mpsc::TryRecvError> {
         self.output.try_recv()
