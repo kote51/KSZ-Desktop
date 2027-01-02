@@ -934,7 +934,7 @@ mod windows_app {
             let hwnd = CreateWindowExW(
                 0, class_name.as_ptr(), window_title.as_ptr(),
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                CW_USEDEFAULT, CW_USEDEFAULT, 1120, 790,
+                CW_USEDEFAULT, CW_USEDEFAULT, 1120, 850,
                 null_mut(), null_mut(), instance, null_mut(),
             );
             if hwnd.is_null() {
@@ -1068,13 +1068,23 @@ mod windows_app {
                     }
                 }
             }
-            FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить доп. BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
-            if !FLOWSEAL_VALIDATE_BUTTON.is_null() { SendMessageW(FLOWSEAL_VALIDATE_BUTTON, 0x0030, FONT_BODY as usize, 1); }
+            FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить доп. BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
+            if !FLOWSEAL_VALIDATE_BUTTON.is_null() {
+                let empty = wide("");
+                SetWindowTheme(FLOWSEAL_VALIDATE_BUTTON, empty.as_ptr(), empty.as_ptr());
+                SendMessageW(FLOWSEAL_VALIDATE_BUTTON, 0x0030, FONT_BODY as usize, 1);
+            }
             logging::info("flowseal", &format!("read-only discovery complete; selectable BAT scripts={choices_count}"));
             FLOWSEAL_LAUNCH_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Запустить доп. BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 565, 220, 38, PAGE_PROFILES, 502usize as Handle, instance, null_mut());
-            if !FLOWSEAL_LAUNCH_BUTTON.is_null() { SendMessageW(FLOWSEAL_LAUNCH_BUTTON, 0x0030, FONT_BODY as usize, 1); }
+            if !FLOWSEAL_LAUNCH_BUTTON.is_null() {
+                let empty = wide("");
+                SetWindowTheme(FLOWSEAL_LAUNCH_BUTTON, empty.as_ptr(), empty.as_ptr());
+                SendMessageW(FLOWSEAL_LAUNCH_BUTTON, 0x0030, FONT_BODY as usize, 1);
+            }
             FLOWSEAL_SERVICE_MENU_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide(if service_available { "Открыть управление Flowseal (service.bat)" } else { "service.bat не найден" }).as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 20, 565, 490, 38, PAGE_PROFILES, 503usize as Handle, instance, null_mut());
             if !FLOWSEAL_SERVICE_MENU_BUTTON.is_null() {
+                let empty = wide("");
+                SetWindowTheme(FLOWSEAL_SERVICE_MENU_BUTTON, empty.as_ptr(), empty.as_ptr());
                 SendMessageW(FLOWSEAL_SERVICE_MENU_BUTTON, 0x0030, FONT_BODY as usize, 1);
                 if !service_available { EnableWindow(FLOWSEAL_SERVICE_MENU_BUTTON, 0); }
             }
@@ -1099,6 +1109,8 @@ mod windows_app {
                 280, 365, 230, 42, hwnd, 400usize as Handle, instance, null_mut(),
             );
             if !DIAGNOSTICS_OPEN_BUTTON.is_null() {
+                let empty = wide("");
+                SetWindowTheme(DIAGNOSTICS_OPEN_BUTTON, empty.as_ptr(), empty.as_ptr());
                 SendMessageW(DIAGNOSTICS_OPEN_BUTTON, 0x0030, FONT_BODY as usize, 1);
             }
             ShowWindow(DIAGNOSTICS_OPEN_BUTTON, SW_HIDE);
@@ -1110,6 +1122,8 @@ mod windows_app {
                 20, 235, 760, 300, PAGE_DIAGNOSTICS, 155usize as Handle, instance, null_mut(),
             );
             if !FLOWSEAL_LOG_VIEW.is_null() {
+                let empty = wide("");
+                SetWindowTheme(FLOWSEAL_LOG_VIEW, empty.as_ptr(), empty.as_ptr());
                 SendMessageW(FLOWSEAL_LOG_VIEW, 0x0030, FONT_SMALL as usize, 1);
                 SendMessageW(FLOWSEAL_LOG_VIEW, EM_LIMITTEXT, 100_000, 0);
             }
