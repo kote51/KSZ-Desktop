@@ -73,6 +73,7 @@ mod windows_app {
     static mut FONT_BODY: Handle = null_mut();
     static mut FONT_SMALL: Handle = null_mut();
     static mut CURRENT_PAGE: usize = 0;
+    static mut MAIN_WINDOW: Handle = null_mut();
     static mut PAGE_OVERVIEW: Handle = null_mut();
     static mut PAGE_PROFILES: Handle = null_mut();
     static mut PAGE_SUBSCRIPTIONS: Handle = null_mut();
@@ -146,6 +147,9 @@ mod windows_app {
         fn KillTimer(hwnd: Handle, timer_id: usize) -> i32;
         fn GetDlgCtrlID(hwnd: Handle) -> i32;
         fn GetParent(hwnd: Handle) -> Handle;
+        fn GetDlgItem(hwnd: Handle, id: i32) -> Handle;
+        fn SetWindowTextW(hwnd: Handle, text: *const u16) -> i32;
+        fn InvalidateRect(hwnd: Handle, rect: *const c_void, erase: i32) -> i32;
         fn SendMessageW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
         fn EnableWindow(hwnd: Handle, enable: i32) -> i32;
     }
@@ -316,6 +320,27 @@ mod windows_app {
 
     unsafe fn show_page(page: usize) {
         CURRENT_PAGE = page;
+        let headers = [
+            ("Управление подключением", "DPI и VPN работают независимо — режим выбирается под задачу."),
+            ("Профили Flowseal", "Проверка установок и безопасный запуск выбранных BAT-сценариев."),
+            ("Подписки и импорт", "Раздел подготовки VPN-ссылок и управления подписками."),
+            ("Диагностика системы", "Журнал событий KSZ и вывод запущенных сценариев Flowseal."),
+            ("Настройки приложения", "Внешний вид, ресурсы и поведение KSZ Desktop."),
+        ];
+        if !MAIN_WINDOW.is_null() {
+            if let Some((heading, subtitle)) = headers.get(page) {
+                let heading_wide = wide(heading);
+                let subtitle_wide = wide(subtitle);
+                let heading_control = GetDlgItem(MAIN_WINDOW, 21);
+                let subtitle_control = GetDlgItem(MAIN_WINDOW, 22);
+                if !heading_control.is_null() { SetWindowTextW(heading_control, heading_wide.as_ptr()); }
+                if !subtitle_control.is_null() { SetWindowTextW(subtitle_control, subtitle_wide.as_ptr()); }
+            }
+            for id in 300..=304 {
+                let button = GetDlgItem(MAIN_WINDOW, id);
+                if !button.is_null() { InvalidateRect(button, null(), 1); }
+            }
+        }
         let pages = [
             PAGE_OVERVIEW, PAGE_PROFILES, PAGE_SUBSCRIPTIONS,
             PAGE_DIAGNOSTICS, PAGE_SETTINGS,
@@ -940,6 +965,8 @@ mod windows_app {
             if hwnd.is_null() {
                 return Err("Не удалось создать окно KSZ Desktop".into());
             }
+
+            MAIN_WINDOW = hwnd;
 
             // Persistent navigation rail.
             add_text(instance, hwnd, 1, "K  K S Z", 26, 28, 205, 48, FONT_TITLE, false);
