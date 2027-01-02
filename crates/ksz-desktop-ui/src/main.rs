@@ -387,6 +387,8 @@ mod windows_app {
             if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
                 flowseal_roots.push(std::path::PathBuf::from(local_app_data).join("Flowseal"));
             }
+            flowseal_roots.sort();
+            flowseal_roots.dedup();
             let flowseal_status = match ksz_platform::FlowsealProbe::discover(flowseal_roots) {
                 Ok(installations) if installations.is_empty() => {
                     "Flowseal не найден в стандартных папках. BAT-файлы не запускались.".to_string()
@@ -403,7 +405,7 @@ mod windows_app {
                             lines.push("  … список сокращён".to_string());
                         }
                     }
-                    lines.join("\\n")
+                    lines.join("\n")
                 }
                 Err(error) => {
                     logging::error("flowseal", &format!("read-only discovery failed: {error}"));
