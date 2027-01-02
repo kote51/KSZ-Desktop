@@ -514,7 +514,7 @@ mod windows_app {
                 return;
             }
             match spec.spawn_console() {
-                Ok(process) => {
+                Ok(mut process) => {
                     let pid = process.id();
                     match process.assign_to_job() {
                         Ok(job) => {
@@ -560,7 +560,7 @@ mod windows_app {
                 return;
             }
             match spec.spawn_with_output() {
-                Ok(process) => {
+                Ok(mut process) => {
                     let pid = process.id();
                     match process.assign_to_job() {
                         Ok(job) => {
