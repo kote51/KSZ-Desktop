@@ -35,6 +35,13 @@ mod windows_app {
     const BM_SETCHECK: u32 = 0x00F1;
     const BST_CHECKED: usize = 1;
     const WS_TABSTOP: u32 = 0x0001_0000;
+    const WS_VSCROLL: u32 = 0x0020_0000;
+    const ES_MULTILINE: u32 = 0x0004;
+    const ES_AUTOVSCROLL: u32 = 0x0040;
+    const ES_READONLY: u32 = 0x0800;
+    const EM_SETSEL: u32 = 0x00B1;
+    const EM_REPLACESEL: u32 = 0x00C2;
+    const EM_LIMITTEXT: u32 = 0x00C5;
     const CBS_DROPDOWNLIST: u32 = 0x0003;
     const CB_ADDSTRING: u32 = 0x0143;
     const CB_GETCURSEL: u32 = 0x0147;
@@ -71,6 +78,8 @@ mod windows_app {
     static mut FLOWSEAL_SCRIPT_COMBO: Handle = null_mut();
     static mut FLOWSEAL_VALIDATE_BUTTON: Handle = null_mut();
     static mut FLOWSEAL_LAUNCH_BUTTON: Handle = null_mut();
+    static mut FLOWSEAL_LOG_VIEW: Handle = null_mut();
+    static FLOWSEAL_OUTPUT_BUFFERS: OnceLock<Mutex<(Vec<u8>, Vec<u8>)>> = OnceLock::new();
     static FLOWSEAL_SCRIPT_CHOICES: OnceLock<Mutex<Vec<(ksz_platform::FlowsealInstallation, ksz_platform::FlowsealBatchScript)>>> = OnceLock::new();
     static FLOWSEAL_CONSOLE_PREF_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
     static FLOWSEAL_EMBEDDED_PROCESS: OnceLock<Mutex<Option<ManagedOutputProcess>>> = OnceLock::new();
@@ -400,33 +409,68 @@ mod windows_app {
         }
     }
 
+    fn emit_flowseal_line(stream: ProcessOutputStream, bytes: &[u8]) {
+        let line = String::from_utf8_lossy(bytes);
+        let normalized = line.trim();
+        if normalized.is_empty() { return; }
+        let lower = normalized.to_ascii_lowercase();
+        let sensitive = ["token=", "password=", "passwd=", "secret=", "authorization:", "access_key=", "api_key="]
+            .iter().any(|needle| lower.contains(needle));
+        let rendered = if sensitive { "[sensitive output line redacted]" } else { normalized };
+        match stream {
+            ProcessOutputStream::Stderr => logging::error("flowseal.stderr", rendered),
+            ProcessOutputStream::Stdout => logging::info("flowseal.stdout", rendered),
+        }
+        unsafe {
+            if !FLOWSEAL_LOG_VIEW.is_null() {
+                let mut visible = rendered.to_string();
+                visible.push_str("\r\n");
+                let wide_text: Vec<u16> = visible.encode_utf16().chain(std::iter::once(0)).collect();
+                SendMessageW(FLOWSEAL_LOG_VIEW, EM_SETSEL, usize::MAX, usize::MAX as isize);
+                SendMessageW(FLOWSEAL_LOG_VIEW, EM_REPLACESEL, 0, wide_text.as_ptr() as isize);
+            }
+        }
+    }
+
+    fn buffer_flowseal_output(stream: ProcessOutputStream, bytes: &[u8], flush: bool) {
+        let buffers = FLOWSEAL_OUTPUT_BUFFERS.get_or_init(|| Mutex::new((Vec::new(), Vec::new())));
+        let Ok(mut buffers) = buffers.lock() else { return; };
+        let buffer = match stream {
+            ProcessOutputStream::Stdout => &mut buffers.0,
+            ProcessOutputStream::Stderr => &mut buffers.1,
+        };
+        buffer.extend_from_slice(bytes);
+        let mut start = 0usize;
+        while let Some(relative_end) = buffer[start..].iter().position(|byte| *byte == b'\n') {
+            let end = start + relative_end;
+            let line_end = if end > start && buffer[end - 1] == b'\r' { end - 1 } else { end };
+            emit_flowseal_line(stream, &buffer[start..line_end]);
+            start = end + 1;
+        }
+        if start > 0 { buffer.drain(..start); }
+        if buffer.len() > 64 * 1024 {
+            emit_flowseal_line(stream, b"[output line exceeded 64 KiB; truncated]");
+            buffer.clear();
+        }
+        if flush && !buffer.is_empty() {
+            emit_flowseal_line(stream, buffer);
+            buffer.clear();
+        }
+    }
+
     fn poll_flowseal_processes() {
         let embedded = FLOWSEAL_EMBEDDED_PROCESS.get_or_init(|| Mutex::new(None));
         if let Ok(mut state) = embedded.lock() {
             if let Some(process) = state.as_mut() {
                 loop {
                     match process.try_recv_output() {
-                        Ok(chunk) => {
-                            let text = String::from_utf8_lossy(&chunk.bytes);
-                            for line in text.lines() {
-                                let normalized = line.trim();
-                                if normalized.is_empty() { continue; }
-                                let lower = normalized.to_ascii_lowercase();
-                                if ["token=", "password=", "passwd=", "secret=", "authorization:", "access_key=", "api_key="]
-                                    .iter().any(|needle| lower.contains(needle))
-                                {
-                                    logging::info("flowseal.output", "[sensitive output line redacted]");
-                                } else if chunk.stream == ProcessOutputStream::Stderr {
-                                    logging::error("flowseal.stderr", normalized);
-                                } else {
-                                    logging::info("flowseal.stdout", normalized);
-                                }
-                            }
-                        }
+                        Ok(chunk) => buffer_flowseal_output(chunk.stream, &chunk.bytes, false),
                         Err(std::sync::mpsc::TryRecvError::Empty) => break,
                         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                             match process.try_wait() {
                                 Ok(Some(status)) => {
+                                    buffer_flowseal_output(ProcessOutputStream::Stdout, &[], true);
+                                    buffer_flowseal_output(ProcessOutputStream::Stderr, &[], true);
                                     logging::info("flowseal", &format!("embedded BAT process exited; success={} code={:?}", status.success(), status.code()));
                                     *state = None;
                                 }
@@ -659,7 +703,17 @@ mod windows_app {
             }
             ShowWindow(DIAGNOSTICS_OPEN_BUTTON, SW_HIDE);
             add_text(instance, PAGE_DIAGNOSTICS, 153, "DEBUG: автоматически в debug-сборке; в Release включается переменной KSZ_DEBUG=1.", 20, 285, 760, 54, FONT_SMALL, false);
-            add_text(instance, PAGE_DIAGNOSTICS, 154, "Секреты, ключи и содержимое конфигураций не должны попадать в журнал.", 20, 355, 760, 40, FONT_SMALL, false);
+            add_text(instance, PAGE_DIAGNOSTICS, 154, "Вывод Flowseal (встроенный режим):", 20, 205, 760, 28, FONT_SMALL, false);
+            FLOWSEAL_LOG_VIEW = CreateWindowExW(
+                0, wide("EDIT").as_ptr(), wide("").as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
+                20, 235, 760, 300, PAGE_DIAGNOSTICS, 155usize as Handle, instance, null_mut(),
+            );
+            if !FLOWSEAL_LOG_VIEW.is_null() {
+                SendMessageW(FLOWSEAL_LOG_VIEW, 0x0030, FONT_SMALL as usize, 1);
+                SendMessageW(FLOWSEAL_LOG_VIEW, EM_LIMITTEXT, 100_000, 0);
+            }
+            add_text(instance, PAGE_DIAGNOSTICS, 156, "Секреты и ключи в строках вывода маскируются перед записью.", 20, 545, 760, 30, FONT_SMALL, false);
 
             // Settings page.
             add_text(instance, PAGE_SETTINGS, 160, "НАСТРОЙКИ", 20, 18, 600, 34, FONT_HEADING, false);
