@@ -673,8 +673,12 @@ mod windows_app {
                     for installation in installations.iter().take(3) {
                         lines.push(format!("Папка: {}", installation.root.display()));
                         lines.push(format!("BAT-сценариев: {}", installation.batch_scripts.len()));
+                        // Keep the discovery summary compact, but expose every
+                        // discovered BAT scenario in the selector below.
                         for script in installation.batch_scripts.iter().take(5) {
                             lines.push(format!("  • {}", script.relative_path.display()));
+                        }
+                        for script in installation.batch_scripts.iter() {
                             script_choices.push((installation.clone(), script.clone()));
                         }
                     }
