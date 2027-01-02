@@ -4,6 +4,8 @@
 //! implementation is deliberately read-only: it does not control services,
 //! terminate processes, install drivers, or mutate network configuration.
 
+pub mod profile_store;
+
 #[cfg(windows)]
 pub mod windows_process;
 
