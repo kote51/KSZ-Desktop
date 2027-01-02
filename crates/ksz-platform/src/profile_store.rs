@@ -443,10 +443,7 @@ mod tests {
         let temp = Temp::new();
         let store = ProfileStore::open(&temp.0).unwrap();
         let first = store.import("Home", b"mixed-port: 7890\n").unwrap();
-        assert_eq!(
-            store.read_config(&first.id).unwrap(),
-            b"mixed-port: 7890\n"
-        );
+        assert_eq!(store.read_config(&first.id).unwrap(), b"mixed-port: 7890\n");
         assert_eq!(store.list().unwrap().len(), 1);
         let renamed = store.rename(&first.id, "Primary").unwrap();
         assert_eq!(renamed.name, "Primary");
