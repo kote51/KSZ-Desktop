@@ -27,6 +27,7 @@ mod windows_app {
     const WM_COMMAND: u32 = 0x0111;
     const WM_TIMER: u32 = 0x0113;
     const FLOWSEAL_POLL_TIMER: usize = 1;
+    const TELEMETRY_TIMER: usize = 2;
     const WM_CTLCOLORSTATIC: u32 = 0x0138;
     const WM_CTLCOLORBTN: u32 = 0x0135;
     const WM_CTLCOLOREDIT: u32 = 0x0133;
@@ -74,6 +75,12 @@ mod windows_app {
     static mut FONT_SMALL: Handle = null_mut();
     static mut CURRENT_PAGE: usize = 0;
     static mut MAIN_WINDOW: Handle = null_mut();
+    static mut ENGINE_STATUS_LABEL: Handle = null_mut();
+    static mut NETWORK_GRAPH_LABEL: Handle = null_mut();
+    static mut NETWORK_RATE_LABEL: Handle = null_mut();
+    static mut ANIMATION_FRAME: usize = 0;
+    static NETWORK_HISTORY: OnceLock<Mutex<Vec<u64>>> = OnceLock::new();
+    static NETWORK_PREVIOUS: OnceLock<Mutex<Option<(u64, std::time::Instant)>>> = OnceLock::new();
     static mut PAGE_OVERVIEW: Handle = null_mut();
     static mut PAGE_PROFILES: Handle = null_mut();
     static mut PAGE_SUBSCRIPTIONS: Handle = null_mut();
@@ -172,6 +179,23 @@ mod windows_app {
         fn SetWindowTheme(hwnd: Handle, app_name: *const u16, id_list: *const u16) -> i32;
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct MibIpStats {
+        forwarding: u32, default_ttl: u32, in_receives: u32, in_header_errors: u32,
+        in_address_errors: u32, forward_datagrams: u32, in_unknown_protocols: u32,
+        in_discards: u32, in_delivers: u32, out_requests: u32, routing_discards: u32,
+        out_discards: u32, out_no_routes: u32, reassembly_timeout: u32,
+        reassembly_required: u32, reassembly_ok: u32, reassembly_failures: u32,
+        fragmentation_ok: u32, fragmentation_failures: u32, fragmentation_creates: u32,
+        interface_count: u32, address_count: u32, route_count: u32,
+    }
+
+    #[link(name = "iphlpapi")]
+    unsafe extern "system" {
+        fn GetIpStatisticsEx(statistics: *mut MibIpStats, family: u32) -> u32;
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetModuleHandleW(module_name: *const u16) -> Handle;
@@ -211,6 +235,8 @@ mod windows_app {
                 30..=32 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
                 40 | 41 => (COLOR_GREEN, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 42 => (COLOR_AMBER, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
+                43 => (COLOR_ACCENT, COLOR_BG, BRUSH_BG),
+                44 => (COLOR_MUTED, COLOR_BG, BRUSH_BG),
                 50 | 51 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 60 => (COLOR_MUTED, COLOR_BG, BRUSH_BG),
                 61 => (COLOR_ACCENT, COLOR_BG, BRUSH_BG),
@@ -309,14 +335,65 @@ mod windows_app {
                 poll_flowseal_processes();
                 0
             }
+            WM_TIMER if w_param == TELEMETRY_TIMER => {
+                update_live_telemetry();
+                0
+            }
             WM_DESTROY => {
                 KillTimer(hwnd, FLOWSEAL_POLL_TIMER);
+                KillTimer(hwnd, TELEMETRY_TIMER);
                 shutdown_flowseal_processes();
                 logging::info("ui", "main window closed");
                 PostQuitMessage(0);
                 0
             }
             _ => DefWindowProcW(hwnd, message, w_param, l_param),
+        }
+    }
+
+    unsafe fn update_live_telemetry() {
+        ANIMATION_FRAME = ANIMATION_FRAME.wrapping_add(1);
+        if !ENGINE_STATUS_LABEL.is_null() {
+            let pulse = if ANIMATION_FRAME % 2 == 0 { "●" } else { "◉" };
+            let status = wide(&format!("{pulse}  ДВИЖКИ НЕ ПОДКЛЮЧЕНЫ  ·  ОЖИДАЮТ ИНТЕГРАЦИИ"));
+            SetWindowTextW(ENGINE_STATUS_LABEL, status.as_ptr());
+            InvalidateRect(ENGINE_STATUS_LABEL, null(), 1);
+        }
+        let mut stats = MibIpStats::default();
+        let mut rate = 0u64;
+        if GetIpStatisticsEx(&mut stats, 2) == 0 {
+            let total = u64::from(stats.in_receives) + u64::from(stats.out_requests);
+            let previous = NETWORK_PREVIOUS.get_or_init(|| Mutex::new(None));
+            if let Ok(mut previous) = previous.lock() {
+                let now = std::time::Instant::now();
+                if let Some((old_total, old_time)) = *previous {
+                    let elapsed = now.duration_since(old_time).as_secs_f64();
+                    if elapsed >= 0.5 {
+                        rate = total.wrapping_sub(old_total) / elapsed as u64;
+                    }
+                }
+                *previous = Some((total, now));
+            }
+        }
+        let history = NETWORK_HISTORY.get_or_init(|| Mutex::new(Vec::with_capacity(48)));
+        if let Ok(mut history) = history.lock() {
+            history.push(rate);
+            if history.len() > 48 { history.remove(0); }
+            let max_value = history.iter().copied().max().unwrap_or(1).max(1);
+            let bars = "▁▂▃▄▅▆▇█";
+            let mut graph = String::with_capacity(history.len());
+            for value in history.iter() {
+                let index = ((*value as u128 * 7) / max_value as u128).min(7) as usize;
+                graph.push(bars.as_bytes()[index] as char);
+            }
+            if !NETWORK_GRAPH_LABEL.is_null() {
+                let value = wide(&graph);
+                SetWindowTextW(NETWORK_GRAPH_LABEL, value.as_ptr());
+            }
+        }
+        if !NETWORK_RATE_LABEL.is_null() {
+            let value = wide(&format!("IPv4 · входящие + исходящие пакеты: {rate} пак./с"));
+            SetWindowTextW(NETWORK_RATE_LABEL, value.as_ptr());
         }
     }
 
@@ -1002,7 +1079,14 @@ mod windows_app {
             add_text(instance, PAGE_OVERVIEW, 125, "СОСТОЯНИЕ ДВИЖКОВ", 20, 250, 430, 30, FONT_HEADING, false);
             add_text(instance, PAGE_OVERVIEW, 126, "FLOWSEAL DPI\nУстановка: обнаружение доступно\nУправление: адаптер ещё не подключён", 20, 294, 360, 112, FONT_BODY, false);
             add_text(instance, PAGE_OVERVIEW, 127, "MIHOMO VPN\nДвижок: не подключён\nУправление: в разработке", 400, 294, 360, 112, FONT_BODY, false);
-            add_text(instance, PAGE_OVERVIEW, 128, "Сейчас приложение работает в режиме предварительного просмотра. Сетевые настройки и сторонние процессы не изменяются.", 20, 440, 760, 54, FONT_SMALL, false);
+            ENGINE_STATUS_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("●  ДВИЖКИ НЕ ПОДКЛЮЧЕНЫ  ·  ОЖИДАЮТ ИНТЕГРАЦИИ").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 438, 760, 30, PAGE_OVERVIEW, 42usize as Handle, instance, null_mut());
+            if !ENGINE_STATUS_LABEL.is_null() { SendMessageW(ENGINE_STATUS_LABEL, 0x0030, FONT_BODY as usize, 1); }
+            add_text(instance, PAGE_OVERVIEW, 170, "СЕТЕВАЯ АКТИВНОСТЬ · IPv4", 20, 492, 500, 26, FONT_SMALL, false);
+            NETWORK_GRAPH_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Ожидание данных…").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 526, 760, 54, PAGE_OVERVIEW, 43usize as Handle, instance, null_mut());
+            if !NETWORK_GRAPH_LABEL.is_null() { SendMessageW(NETWORK_GRAPH_LABEL, 0x0030, FONT_HEADING as usize, 1); }
+            NETWORK_RATE_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("IPv4 · входящие + исходящие пакеты: ожидание").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 584, 760, 28, PAGE_OVERVIEW, 44usize as Handle, instance, null_mut());
+            if !NETWORK_RATE_LABEL.is_null() { SendMessageW(NETWORK_RATE_LABEL, 0x0030, FONT_SMALL as usize, 1); }
+            add_text(instance, PAGE_OVERVIEW, 128, "График показывает системную IPv4-активность, а не скорость VPN-туннеля. Зелёный статус появится только после подключения реальных адаптеров движков.", 20, 626, 760, 48, FONT_SMALL, false);
 
             // Profiles page.
             add_text(instance, PAGE_PROFILES, 130, "ПРОФИЛИ", 20, 18, 600, 34, FONT_HEADING, false);
@@ -1200,6 +1284,8 @@ mod windows_app {
             LOG_DIR_PTR = Box::into_raw(log_dir_wide) as *const u16;
 
             SetTimer(hwnd, FLOWSEAL_POLL_TIMER, 250, None);
+            SetTimer(hwnd, TELEMETRY_TIMER, 1000, None);
+            update_live_telemetry();
             show_page(0);
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
