@@ -1372,7 +1372,7 @@ mod windows_app {
             add_text(instance, PAGE_SETTINGS, 162, "ТЕМА", 20, 140, 300, 28, FONT_SMALL, false);
             add_text(instance, PAGE_SETTINGS, 163, "Тёмная тема KSZ активна. Переключатель светлой темы будет добавлен отдельно.", 20, 180, 740, 42, FONT_BODY, false);
             add_text(instance, PAGE_SETTINGS, 164, "РЕСУРСЫ", 20, 250, 300, 28, FONT_SMALL, false);
-            add_text(instance, PAGE_SETTINGS, 165, "Режим экономии ресурсов, ограничение фоновых проверок и отключение анимации — в плане реализации.", 20, 290, 740, 56, FONT_BODY, false);
+            add_text(instance, PAGE_SETTINGS, 165, "Режим экономии ресурсов снижает частоту фоновых проверок и отключает анимацию.", 20, 290, 740, 56, FONT_BODY, false);
             add_text(instance, PAGE_SETTINGS, 166, "СЕТЕВАЯ БЕЗОПАСНОСТЬ", 20, 390, 400, 28, FONT_SMALL, false);
             add_text(instance, PAGE_SETTINGS, 167, "Эта сборка не запускает движки и не меняет маршруты, DNS, прокси или службы Windows.", 20, 430, 740, 50, FONT_BODY, false);
 
