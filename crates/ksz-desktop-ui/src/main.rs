@@ -369,7 +369,7 @@ mod windows_app {
                 if let Some((old_total, old_time)) = *previous {
                     let elapsed = now.duration_since(old_time).as_secs_f64();
                     if elapsed >= 0.5 {
-                        rate = total.wrapping_sub(old_total) / elapsed as u64;
+                        rate = (total.wrapping_sub(old_total) as f64 / elapsed).round() as u64;
                     }
                 }
                 *previous = Some((total, now));
@@ -380,11 +380,11 @@ mod windows_app {
             history.push(rate);
             if history.len() > 48 { history.remove(0); }
             let max_value = history.iter().copied().max().unwrap_or(1).max(1);
-            let bars = "▁▂▃▄▅▆▇█";
-            let mut graph = String::with_capacity(history.len());
+            let bars = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+            let mut graph = String::with_capacity(history.len() * 3);
             for value in history.iter() {
                 let index = ((*value as u128 * 7) / max_value as u128).min(7) as usize;
-                graph.push(bars.as_bytes()[index] as char);
+                graph.push(bars[index]);
             }
             if !NETWORK_GRAPH_LABEL.is_null() {
                 let value = wide(&graph);
