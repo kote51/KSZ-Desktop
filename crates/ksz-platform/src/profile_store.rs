@@ -254,7 +254,6 @@ fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
 #[cfg(windows)]
 fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use std::ptr;
     #[link(name = "Kernel32")]
     extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
@@ -266,7 +265,7 @@ fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
     let result = unsafe {
         MoveFileExW(source.as_ptr(), destination.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
     };
-    if result == 0 { Err(io::Error::last_os_error()) } else { let _ = ptr::null::<u8>(); Ok(()) }
+    if result == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 fn validate_name(name: &str) -> io::Result<()> {
