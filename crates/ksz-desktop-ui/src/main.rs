@@ -78,12 +78,14 @@ mod windows_app {
     static mut FLOWSEAL_SCRIPT_COMBO: Handle = null_mut();
     static mut FLOWSEAL_VALIDATE_BUTTON: Handle = null_mut();
     static mut FLOWSEAL_LAUNCH_BUTTON: Handle = null_mut();
+    static mut FLOWSEAL_SERVICE_MENU_BUTTON: Handle = null_mut();
     static mut FLOWSEAL_LOG_VIEW: Handle = null_mut();
     static FLOWSEAL_OUTPUT_BUFFERS: OnceLock<Mutex<(Vec<u8>, Vec<u8>)>> = OnceLock::new();
     static FLOWSEAL_SCRIPT_CHOICES: OnceLock<Mutex<Vec<(ksz_platform::FlowsealInstallation, ksz_platform::FlowsealBatchScript)>>> = OnceLock::new();
     static FLOWSEAL_CONSOLE_PREF_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
     static FLOWSEAL_EMBEDDED_PROCESS: OnceLock<Mutex<Option<ManagedOutputProcess>>> = OnceLock::new();
     static FLOWSEAL_CONSOLE_PROCESS: OnceLock<Mutex<Option<ManagedProcess>>> = OnceLock::new();
+    static FLOWSEAL_SERVICE_MENU_TARGET: OnceLock<Mutex<Option<(std::path::PathBuf, std::path::PathBuf)>>> = OnceLock::new();
 
     #[repr(C)]
     struct Point {
@@ -138,6 +140,7 @@ mod windows_app {
         fn GetDlgCtrlID(hwnd: Handle) -> i32;
         fn GetParent(hwnd: Handle) -> Handle;
         fn SendMessageW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
+        fn EnableWindow(hwnd: Handle, enable: i32) -> i32;
     }
 
     #[link(name = "gdi32")]
@@ -233,6 +236,7 @@ mod windows_app {
                     500 => save_flowseal_console_preference(),
                     501 => validate_selected_flowseal_script(),
                     502 => launch_selected_flowseal_script(),
+                    503 => launch_flowseal_service_menu(),
                     _ => {}
                 }
                 0
@@ -275,6 +279,9 @@ mod windows_app {
         }
         if !FLOWSEAL_LAUNCH_BUTTON.is_null() {
             ShowWindow(FLOWSEAL_LAUNCH_BUTTON, if page == 1 { SW_SHOW } else { SW_HIDE });
+        }
+        if !FLOWSEAL_SERVICE_MENU_BUTTON.is_null() {
+            ShowWindow(FLOWSEAL_SERVICE_MENU_BUTTON, if page == 1 { SW_SHOW } else { SW_HIDE });
         }
         logging::debug("ui", &format!("navigation page={page}"));
     }
@@ -346,6 +353,60 @@ mod windows_app {
         }
     }
 
+    unsafe fn launch_flowseal_service_menu() {
+        let target = FLOWSEAL_SERVICE_MENU_TARGET.get_or_init(|| Mutex::new(None));
+        let Ok(target) = target.lock() else {
+            logging::error("flowseal", "service.bat target state is unavailable");
+            return;
+        };
+        let Some((root, service_script)) = target.as_ref() else {
+            logging::error("flowseal", "service.bat was not found in the detected Flowseal installation");
+            return;
+        };
+        let normalize = |value: &std::path::Path| -> std::path::PathBuf {
+            let text = value.to_string_lossy();
+            if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+                std::path::PathBuf::from(format!(r"\\{}", rest))
+            } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+                std::path::PathBuf::from(rest)
+            } else {
+                value.to_path_buf()
+            }
+        };
+        let root = normalize(root);
+        let service_script = normalize(service_script);
+        if !service_script.starts_with(&root) || !service_script.is_file() {
+            logging::error("flowseal", "service.bat launch rejected: script is missing or outside the Flowseal root");
+            return;
+        }
+        let script_text = service_script.to_string_lossy();
+        if script_text.chars().any(|character| {
+            matches!(character, '%' | '!' | '^' | '&' | '|' | '<' | '>' | '"' | '\r' | '\n')
+        }) {
+            logging::error("flowseal", "service.bat launch rejected: path contains cmd.exe metacharacters");
+            return;
+        }
+        let command_processor = std::env::var_os("COMSPEC")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("SystemRoot").map(|value| std::path::PathBuf::from(value).join("System32").join("cmd.exe")));
+        let Some(command_processor) = command_processor else {
+            logging::error("flowseal", "cannot locate Windows command processor");
+            return;
+        };
+        let operation = wide("runas");
+        let executable = wide(command_processor.to_string_lossy().as_ref());
+        let parameters = wide(&format!("/D /S /C \"\"{}\"\"", script_text));
+        let directory = wide(root.to_string_lossy().as_ref());
+        let result = ShellExecuteW(null_mut(), operation.as_ptr(), executable.as_ptr(),
+            parameters.as_ptr(), directory.as_ptr(), SW_SHOW);
+        let code = result as isize;
+        if code <= 32 {
+            logging::error("flowseal", &format!("service.bat elevated launch failed; ShellExecute code={code} (UAC may have been cancelled)"));
+        } else {
+            logging::info("flowseal", &format!("opened Flowseal service.bat management menu with UAC; script={} working_directory={}", service_script.display(), root.display()));
+        }
+    }
+
     unsafe fn launch_selected_flowseal_script() {
         let Some(combo) = (!FLOWSEAL_SCRIPT_COMBO.is_null()).then_some(FLOWSEAL_SCRIPT_COMBO) else {
             logging::error("flowseal", "script selector is unavailable");
@@ -386,7 +447,14 @@ mod windows_app {
         let working_directory = cmd_compatible_path(
             path.parent().unwrap_or(&installation.root)
         );
+        let is_service_menu = path.file_name().and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("service.bat"));
         drop(choices);
+        if is_service_menu {
+            logging::info("flowseal", "service.bat selected; routing to the elevated interactive management menu");
+            launch_flowseal_service_menu();
+            return;
+        }
 
         let separate = !FLOWSEAL_CONSOLE_CHECKBOX.is_null()
             && SendMessageW(FLOWSEAL_CONSOLE_CHECKBOX, BM_GETCHECK, 0, 0) as usize == BST_CHECKED;
@@ -692,12 +760,24 @@ mod windows_app {
             flowseal_roots.sort();
             flowseal_roots.dedup();
             let mut script_choices = Vec::new();
+            let mut service_menu_target: Option<(std::path::PathBuf, std::path::PathBuf)> = None;
             let flowseal_installations = ksz_platform::FlowsealProbe::discover(flowseal_roots);
             let flowseal_status = match flowseal_installations {
                 Ok(installations) if installations.is_empty() => "Flowseal не найден в стандартных папках. BAT-файлы не запускались.".to_string(),
                 Ok(installations) => {
                     let mut lines = vec![format!("Найдено установок Flowseal: {}", installations.len())];
                     for installation in installations.iter().take(3) {
+                        if service_menu_target.is_none() {
+                            if let Some(service) = installation.batch_scripts.iter().find(|script| {
+                                script.relative_path.file_name().and_then(|name| name.to_str())
+                                    .is_some_and(|name| name.eq_ignore_ascii_case("service.bat"))
+                            }) {
+                                match ksz_platform::FlowsealProbe::resolve_batch_script(installation, service) {
+                                    Ok(path) => service_menu_target = Some((installation.root.clone(), path)),
+                                    Err(error) => logging::error("flowseal", &format!("service.bat discovery validation failed: {error}")),
+                                }
+                            }
+                        }
                         lines.push(format!("Папка: {}", installation.root.display()));
                         lines.push(format!("BAT-сценариев: {}", installation.batch_scripts.len()));
                         // Keep the discovery summary compact, but expose every
@@ -719,6 +799,8 @@ mod windows_app {
             add_text(instance, PAGE_PROFILES, 135, "ОБНАРУЖЕНИЕ FLOWSEAL · ТОЛЬКО ЧТЕНИЕ", 20, 350, 600, 28, FONT_SMALL, false);
             add_text(instance, PAGE_PROFILES, 136, &flowseal_status, 20, 390, 760, 125, FONT_BODY, false);
             let choices_count = script_choices.len();
+            let service_available = service_menu_target.is_some();
+            let _ = FLOWSEAL_SERVICE_MENU_TARGET.set(Mutex::new(service_menu_target));
             let _ = FLOWSEAL_SCRIPT_CHOICES.set(Mutex::new(script_choices));
             FLOWSEAL_SCRIPT_COMBO = CreateWindowExW(0, wide("COMBOBOX").as_ptr(), wide("").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, 20, 520, 500, 220, PAGE_PROFILES, 510usize as Handle, instance, null_mut());
             if !FLOWSEAL_SCRIPT_COMBO.is_null() {
@@ -739,6 +821,12 @@ mod windows_app {
             logging::info("flowseal", &format!("read-only discovery complete; selectable BAT scripts={choices_count}"));
             FLOWSEAL_LAUNCH_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Запустить выбранный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 565, 220, 38, PAGE_PROFILES, 502usize as Handle, instance, null_mut());
             if !FLOWSEAL_LAUNCH_BUTTON.is_null() { SendMessageW(FLOWSEAL_LAUNCH_BUTTON, 0x0030, FONT_BODY as usize, 1); }
+            FLOWSEAL_SERVICE_MENU_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide(if service_available { "Открыть управление Flowseal (service.bat)" } else { "service.bat не найден" }).as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 20, 565, 490, 38, PAGE_PROFILES, 503usize as Handle, instance, null_mut());
+            if !FLOWSEAL_SERVICE_MENU_BUTTON.is_null() {
+                SendMessageW(FLOWSEAL_SERVICE_MENU_BUTTON, 0x0030, FONT_BODY as usize, 1);
+                if !service_available { EnableWindow(FLOWSEAL_SERVICE_MENU_BUTTON, 0); }
+            }
+            logging::info("flowseal", &format!("service.bat management menu {}", if service_available { "available" } else { "not found" }));
 
             // Subscriptions page.
             add_text(instance, PAGE_SUBSCRIPTIONS, 140, "ПОДПИСКИ И ИМПОРТ", 20, 18, 600, 34, FONT_HEADING, false);
