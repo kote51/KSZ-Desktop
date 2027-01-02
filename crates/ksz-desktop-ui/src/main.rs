@@ -1216,9 +1216,12 @@ mod windows_app {
             add_text(instance, PAGE_PROFILES, 130, "ПРОФИЛИ", 20, 18, 600, 34, FONT_HEADING, false);
             add_text(instance, PAGE_PROFILES, 131, "Локальное хранилище конфигураций Mihomo. Проверка YAML и запуск ядра будут отдельными этапами.", 20, 72, 740, 48, FONT_BODY, false);
             add_text(instance, PAGE_PROFILES, 132, "СОХРАНЁННЫЕ ПРОФИЛИ", 20, 140, 400, 28, FONT_SMALL, false);
-            let profile_root = std::env::var_os("LOCALAPPDATA")
+            let profile_base = std::env::var_os("LOCALAPPDATA")
+                .or_else(|| std::env::var_os("APPDATA"))
                 .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| std::env::temp_dir())
+                .or_else(|| std::env::current_exe().ok().and_then(|path| path.parent().map(std::path::Path::to_path_buf)));
+            let profile_root = profile_base
+                .unwrap_or_else(|| std::path::PathBuf::from("."))
                 .join("KSZ-Desktop")
                 .join("profiles");
             let profile_status = match ksz_platform::profile_store::ProfileStore::open(&profile_root) {
