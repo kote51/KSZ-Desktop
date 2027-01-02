@@ -171,8 +171,8 @@ mod windows_app {
         unsafe {
             match id {
                 1..=9 | 100 => (COLOR_MUTED, COLOR_SIDEBAR, BRUSH_SIDEBAR),
-                101..=105 | 110..=114 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
-                106..=107 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
+                101..=105 | 110..=114 | 120..=168 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
+                106..=107 | 122..=127 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 20..=22 => (COLOR_ACCENT, COLOR_PANEL, BRUSH_PANEL),
                 30..=32 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
                 40 | 41 => (COLOR_GREEN, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
@@ -182,6 +182,21 @@ mod windows_app {
                 61 => (COLOR_ACCENT, COLOR_BG, BRUSH_BG),
                 _ => (COLOR_TEXT, COLOR_BG, BRUSH_BG),
             }
+        }
+    }
+
+    unsafe extern "system" fn page_window_proc(
+        hwnd: Handle, message: u32, w_param: WParam, l_param: LParam,
+    ) -> LResult {
+        match message {
+            WM_CTLCOLORSTATIC => {
+                let id = GetDlgCtrlID(l_param as Handle);
+                let (foreground, background, brush) = color_for(id);
+                SetTextColor(w_param as Handle, foreground);
+                SetBkColor(w_param as Handle, background);
+                brush as LResult
+            }
+            _ => DefWindowProcW(hwnd, message, w_param, l_param),
         }
     }
 
@@ -271,7 +286,7 @@ mod windows_app {
     }
 
     unsafe fn create_page(instance: Handle, parent: Handle, id: i32, visible: bool) -> Handle {
-        let class = wide("STATIC");
+        let class = wide("KSZDesktopPageHost");
         let title = wide("");
         CreateWindowExW(
             0, class.as_ptr(), title.as_ptr(),
@@ -565,6 +580,18 @@ mod windows_app {
             };
             if RegisterClassW(&class) == 0 {
                 return Err("Не удалось зарегистрировать класс окна".into());
+            }
+
+            // Page hosts handle WM_CTLCOLORSTATIC themselves; otherwise Windows
+            // paints child STATIC controls with the system's default white brush.
+            let page_class_name = wide("KSZDesktopPageHost");
+            let page_class = WindowClassW {
+                style: 0, wnd_proc: Some(page_window_proc), class_extra: 0, window_extra: 0,
+                instance, icon: null_mut(), cursor: null_mut(), background: BRUSH_PANEL,
+                menu_name: null(), class_name: page_class_name.as_ptr(),
+            };
+            if RegisterClassW(&page_class) == 0 {
+                return Err("Не удалось зарегистрировать класс страниц".into());
             }
 
             let hwnd = CreateWindowExW(
