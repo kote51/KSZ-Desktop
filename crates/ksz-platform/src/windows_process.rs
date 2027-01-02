@@ -153,17 +153,37 @@ pub fn find_running_images(names: &[&str]) -> io::Result<Vec<ProcessIdentity>> {
 
     let mut matches = Vec::new();
     for pid in process_ids.into_iter().filter(|pid| *pid != 0) {
-        let Ok(identity) = inspect_process_identity(pid) else {
+        let Ok(image_path) = query_process_image_path(pid) else {
             continue;
         };
-        let Some(filename) = identity.executable.file_name().and_then(|name| name.to_str()) else {
+        let Some(filename) = image_path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
         if names.iter().any(|name| filename.eq_ignore_ascii_case(name)) {
-            matches.push(identity);
+            if let Ok(identity) = inspect_process_identity(pid) {
+                matches.push(identity);
+            }
         }
     }
     Ok(matches)
+}
+
+fn query_process_image_path(pid: u32) -> io::Result<PathBuf> {
+    let raw_handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw_handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let handle = ProcessHandle(raw_handle);
+    let mut image_buffer = vec![0u16; IMAGE_PATH_CAPACITY];
+    let mut image_length = image_buffer.len() as u32;
+    let image_ok = unsafe {
+        QueryFullProcessImageNameW(handle.0, 0, image_buffer.as_mut_ptr(), &mut image_length)
+    };
+    if image_ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    image_buffer.truncate(image_length as usize);
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(&image_buffer)))
 }
 
 /// Re-open the PID and compare fresh OS evidence immediately before control.
