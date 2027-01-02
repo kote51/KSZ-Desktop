@@ -1087,7 +1087,8 @@ mod windows_app {
                             })
                             .unwrap_or(0);
                         for (installation, script) in choices.iter() {
-                            let label = format!("{} — {}", installation.root.display(), script.relative_path.display());
+                            let installation_label = installation.root.file_name().and_then(|name| name.to_str()).unwrap_or("Flowseal");
+                            let label = format!("{installation_label}  ·  {}", script.relative_path.display());
                             let label_wide = wide(&label);
                             SendMessageW(FLOWSEAL_SCRIPT_COMBO, CB_ADDSTRING, 0, label_wide.as_ptr() as isize);
                         }
@@ -1097,14 +1098,14 @@ mod windows_app {
                     }
                 }
             }
-            FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить доп. BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
+            FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить сценарий").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
             if !FLOWSEAL_VALIDATE_BUTTON.is_null() {
                 let empty = wide("");
                 SetWindowTheme(FLOWSEAL_VALIDATE_BUTTON, empty.as_ptr(), empty.as_ptr());
                 SendMessageW(FLOWSEAL_VALIDATE_BUTTON, 0x0030, FONT_BODY as usize, 1);
             }
             logging::info("flowseal", &format!("read-only discovery complete; selectable BAT scripts={choices_count}"));
-            FLOWSEAL_LAUNCH_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Запустить доп. BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 565, 220, 38, PAGE_PROFILES, 502usize as Handle, instance, null_mut());
+            FLOWSEAL_LAUNCH_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Запустить сценарий").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 565, 220, 38, PAGE_PROFILES, 502usize as Handle, instance, null_mut());
             if !FLOWSEAL_LAUNCH_BUTTON.is_null() {
                 let empty = wide("");
                 SetWindowTheme(FLOWSEAL_LAUNCH_BUTTON, empty.as_ptr(), empty.as_ptr());
