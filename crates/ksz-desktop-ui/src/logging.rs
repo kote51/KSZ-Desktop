@@ -3,12 +3,15 @@
 use std::fs::{create_dir_all, File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static FILE: OnceLock<Mutex<File>> = OnceLock::new();
 static DEBUG_ENABLED: AtomicBool = AtomicBool::new(false);
+static LOG_BYTES: AtomicUsize = AtomicUsize::new(0);
+const MAX_LOG_BYTES: usize = 8 * 1024 * 1024;
+const MAX_LOG_LINE_CHARS: usize = 16 * 1024;
 
 pub fn initialize(path: &Path) -> Result<(), String> {
     let parent = path
@@ -63,16 +66,34 @@ fn write(level: &str, target: &str, message: &str) {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
+    // Third-party BAT output is untrusted and may be extremely verbose.
+    // Bound each record and the complete session log to keep disk usage finite.
+    let bounded_message: String = message.chars().take(MAX_LOG_LINE_CHARS).collect();
     let line = format!(
-        "{}.{:03} [{}] [{}] {}\n",
+        "{}.{:03} [{}] [{}] {}{}\n",
         elapsed.as_secs(),
         elapsed.subsec_millis(),
         level,
         target,
-        message
+        bounded_message,
+        if message.chars().count() > MAX_LOG_LINE_CHARS { " [line truncated]" } else { "" }
     );
-    let _ = file.write_all(line.as_bytes());
-    let _ = file.flush();
+    let used = LOG_BYTES.load(Ordering::Relaxed);
+    if used >= MAX_LOG_BYTES {
+        return;
+    }
+    let bytes = line.as_bytes();
+    let mut length = bytes.len().min(MAX_LOG_BYTES - used);
+    while !line.is_char_boundary(length) {
+        length -= 1;
+    }
+    if length == 0 {
+        return;
+    }
+    if file.write_all(&bytes[..length]).is_ok() {
+        LOG_BYTES.store(used + length, Ordering::Relaxed);
+        let _ = file.flush();
+    }
 }
 
 /// Bridge from the platform-neutral supervisor event stream to the single log file.
