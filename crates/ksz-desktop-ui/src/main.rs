@@ -52,6 +52,10 @@ mod windows_app {
     const CBS_DROPDOWNLIST: u32 = 0x0003;
     const CB_ADDSTRING: u32 = 0x0143;
     const CB_GETCURSEL: u32 = 0x0147;
+    const CB_RESETCONTENT: u32 = 0x014B;
+    const CB_SETCURSEL: u32 = 0x014E;
+    const ES_AUTOHSCROLL: u32 = 0x0080;
+    const WS_BORDER: u32 = 0x0080;
     const FW_NORMAL: i32 = 400;
     const FW_SEMIBOLD: i32 = 600;
     const FW_BOLD: i32 = 700;
@@ -112,6 +116,10 @@ mod windows_app {
     static FLOWSEAL_SERVICE_MENU_TARGET: OnceLock<Mutex<Option<(std::path::PathBuf, std::path::PathBuf)>>> = OnceLock::new();
     static FLOWSEAL_PROCESS_JOBS: OnceLock<Mutex<Vec<(u32, WindowsJob)>>> = OnceLock::new();
     static PROFILE_STORE: OnceLock<ksz_platform::profile_store::ProfileStore> = OnceLock::new();
+    static PROFILE_ITEMS: OnceLock<Mutex<Vec<ksz_platform::profile_store::Profile>>> = OnceLock::new();
+    static mut PROFILE_COMBO: Handle = null_mut();
+    static mut PROFILE_STATUS_LABEL: Handle = null_mut();
+    static mut PROFILE_IMPORT_PATH: Handle = null_mut();
 
     #[repr(C)]
     struct Point {
@@ -167,6 +175,8 @@ mod windows_app {
         fn GetParent(hwnd: Handle) -> Handle;
         fn GetDlgItem(hwnd: Handle, id: i32) -> Handle;
         fn SetWindowTextW(hwnd: Handle, text: *const u16) -> i32;
+        fn GetWindowTextLengthW(hwnd: Handle) -> i32;
+        fn GetWindowTextW(hwnd: Handle, text: *mut u16, max_count: i32) -> i32;
         fn InvalidateRect(hwnd: Handle, rect: *const c_void, erase: i32) -> i32;
         fn SendMessageW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
         fn EnableWindow(hwnd: Handle, enable: i32) -> i32;
@@ -336,6 +346,8 @@ mod windows_app {
                     400 => open_log_folder(),
                     500 => save_flowseal_console_preference(),
                     505 => save_resource_saver_preference(),
+                    506 => import_profile_from_path(),
+                    507 => show_selected_profile(),
                     501 => validate_selected_flowseal_script(),
                     502 => launch_selected_flowseal_script(),
                     503 => launch_flowseal_service_menu(),
@@ -524,6 +536,15 @@ mod windows_app {
         if !FLOWSEAL_CONSOLE_CHECKBOX.is_null() {
             ShowWindow(FLOWSEAL_CONSOLE_CHECKBOX, if page == 4 { SW_SHOW } else { SW_HIDE });
         }
+        if !PROFILE_COMBO.is_null() {
+            ShowWindow(PROFILE_COMBO, if page == 1 { SW_SHOW } else { SW_HIDE });
+        }
+        if !PROFILE_STATUS_LABEL.is_null() {
+            ShowWindow(PROFILE_STATUS_LABEL, if page == 1 { SW_SHOW } else { SW_HIDE });
+        }
+        if !PROFILE_IMPORT_PATH.is_null() {
+            ShowWindow(PROFILE_IMPORT_PATH, if page == 2 { SW_SHOW } else { SW_HIDE });
+        }
         if !FLOWSEAL_SCRIPT_COMBO.is_null() {
             ShowWindow(FLOWSEAL_SCRIPT_COMBO, if page == 1 { SW_SHOW } else { SW_HIDE });
         }
@@ -567,6 +588,98 @@ mod windows_app {
             260, 155, 820, 620, parent, id as usize as Handle,
             instance, null_mut(),
         )
+    }
+
+
+    fn refresh_profile_items() -> String {
+        let Some(store) = PROFILE_STORE.get() else {
+            return "Хранилище профилей недоступно.".to_string();
+        };
+        match store.list() {
+            Ok(items) => {
+                let count = items.len();
+                if let Some(cache) = PROFILE_ITEMS.get() {
+                    if let Ok(mut cache) = cache.lock() { *cache = items; }
+                } else {
+                    let _ = PROFILE_ITEMS.set(Mutex::new(items));
+                }
+                format!("Хранилище готово · профилей: {count}")
+            }
+            Err(error) => format!("Не удалось прочитать профили: {error}"),
+        }
+    }
+
+    unsafe fn populate_profile_combo() {
+        if PROFILE_COMBO.is_null() { return; }
+        SendMessageW(PROFILE_COMBO, CB_RESETCONTENT, 0, 0);
+        let Some(items) = PROFILE_ITEMS.get() else { return; };
+        let Ok(items) = items.lock() else { return; };
+        for profile in items.iter() {
+            let label = wide(&format!("{} · {} байт", profile.name, profile.config_bytes));
+            SendMessageW(PROFILE_COMBO, CB_ADDSTRING, 0, label.as_ptr() as isize);
+        }
+        if !items.is_empty() { SendMessageW(PROFILE_COMBO, CB_SETCURSEL, 0, 0); }
+    }
+
+    unsafe fn show_selected_profile() {
+        if PROFILE_COMBO.is_null() || PROFILE_STATUS_LABEL.is_null() { return; }
+        let index = SendMessageW(PROFILE_COMBO, CB_GETCURSEL, 0, 0);
+        let message = if index < 0 {
+            "Нет выбранного профиля.".to_string()
+        } else if let Some(items) = PROFILE_ITEMS.get() {
+            match items.lock().ok().and_then(|items| items.get(index as usize).cloned()) {
+                Some(profile) => format!("Выбран: {} · обновлён {} · {} байт. Только просмотр; запуск отключён.",
+                    profile.name, profile.updated_unix_secs, profile.config_bytes),
+                None => "Профиль не найден в локальном списке.".to_string(),
+            }
+        } else { "Список профилей недоступен.".to_string() };
+        let value = wide(&message);
+        SetWindowTextW(PROFILE_STATUS_LABEL, value.as_ptr());
+    }
+
+    unsafe fn import_profile_from_path() {
+        if PROFILE_IMPORT_PATH.is_null() { return; }
+        let length = GetWindowTextLengthW(PROFILE_IMPORT_PATH);
+        if length <= 0 || length > 32768 {
+            logging::warn("profiles", "YAML import skipped: file path is empty or too long");
+            return;
+        }
+        let mut path_buffer = vec![0u16; length as usize + 1];
+        let copied = GetWindowTextW(PROFILE_IMPORT_PATH, path_buffer.as_mut_ptr(), path_buffer.len() as i32);
+        if copied <= 0 { return; }
+        let path = std::path::PathBuf::from(String::from_utf16_lossy(&path_buffer[..copied as usize]));
+        let Some(store) = PROFILE_STORE.get() else { return; };
+        let result = (|| -> std::io::Result<ksz_platform::profile_store::Profile> {
+            let metadata = std::fs::metadata(&path)?;
+            if !metadata.is_file() || metadata.len() == 0 || metadata.len() > 4 * 1024 * 1024 {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "YAML file must be 1 byte to 4 MiB"));
+            }
+            let file = std::fs::File::open(&path)?;
+            let mut bytes = Vec::with_capacity(metadata.len() as usize);
+            use std::io::Read;
+            file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+            let name = path.file_stem().and_then(|value| value.to_str()).unwrap_or("Mihomo profile");
+            store.import(name, &bytes)
+        })();
+        match result {
+            Ok(profile) => {
+                let status = refresh_profile_items();
+                populate_profile_combo();
+                show_selected_profile();
+                logging::info("profiles", &format!("YAML profile imported: id={} bytes={}", profile.id, profile.config_bytes));
+                if !PROFILE_STATUS_LABEL.is_null() {
+                    let message = wide(&format!("Импортирован «{}». {status}", profile.name));
+                    SetWindowTextW(PROFILE_STATUS_LABEL, message.as_ptr());
+                }
+            }
+            Err(error) => {
+                logging::error("profiles", &format!("YAML import failed: {error}"));
+                if !PROFILE_STATUS_LABEL.is_null() {
+                    let message = wide(&format!("Импорт не выполнен: {error}"));
+                    SetWindowTextW(PROFILE_STATUS_LABEL, message.as_ptr());
+                }
+            }
+        }
     }
 
     unsafe fn save_resource_saver_preference() {
@@ -1224,26 +1337,25 @@ mod windows_app {
                 .unwrap_or_else(|| std::path::PathBuf::from("."))
                 .join("KSZ-Desktop")
                 .join("profiles");
-            let profile_status = match ksz_platform::profile_store::ProfileStore::open(&profile_root) {
+            let profile_store_status = match ksz_platform::profile_store::ProfileStore::open(&profile_root) {
                 Ok(store) => {
                     let _ = PROFILE_STORE.set(store);
-                    match PROFILE_STORE.get().expect("profile store initialized").list() {
-                        Ok(profiles) if profiles.is_empty() => format!("Хранилище готово: {}\nПока нет сохранённых профилей. Импорт будет подключён следующим шагом.", profile_root.display()),
-                        Ok(profiles) => {
-                            let mut lines = vec![format!("Профилей: {}", profiles.len())];
-                            for profile in profiles.iter().take(12) {
-                                lines.push(format!("• {} · {} байт", profile.name, profile.config_bytes));
-                            }
-                            if profiles.len() > 12 { lines.push("Показаны первые 12 профилей.".to_string()); }
-                            lines.join("\n")
-                        }
-                        Err(error) => format!("Не удалось прочитать список профилей: {error}"),
-                    }
+                    refresh_profile_items()
                 }
                 Err(error) => format!("Не удалось открыть хранилище профилей: {error}"),
             };
-            add_text(instance, PAGE_PROFILES, 133, &profile_status, 20, 182, 740, 125, FONT_BODY, false);
-            add_text(instance, PAGE_PROFILES, 134, "Конфигурации пока не запускаются и не применяются. Исходные DPI/Flowseal-настройки не затрагиваются.", 20, 325, 740, 48, FONT_SMALL, false);
+            add_text(instance, PAGE_PROFILES, 133, &profile_store_status, 20, 182, 740, 58, FONT_BODY, false);
+            add_text(instance, PAGE_PROFILES, 134, "ВЫБРАННЫЙ ПРОФИЛЬ", 20, 248, 400, 24, FONT_SMALL, false);
+            PROFILE_COMBO = CreateWindowExW(0, wide("COMBOBOX").as_ptr(), wide("").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, 20, 278, 480, 180, PAGE_PROFILES, 507usize as Handle, instance, null_mut());
+            if !PROFILE_COMBO.is_null() {
+                let empty = wide("");
+                SetWindowTheme(PROFILE_COMBO, empty.as_ptr(), empty.as_ptr());
+                SendMessageW(PROFILE_COMBO, 0x0030, FONT_BODY as usize, 1);
+                populate_profile_combo();
+            }
+            PROFILE_STATUS_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Выбор профиля не запускает и не применяет конфигурацию.").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 330, 740, 52, PAGE_PROFILES, 509usize as Handle, instance, null_mut());
+            if !PROFILE_STATUS_LABEL.is_null() { SendMessageW(PROFILE_STATUS_LABEL, 0x0030, FONT_SMALL as usize, 1); }
+            add_text(instance, PAGE_PROFILES, 510, "Импорт YAML — на вкладке «Подписки и импорт». DPI и Flowseal не затрагиваются.", 20, 390, 740, 38, FONT_SMALL, false);
 
             // Read-only discovery of common Flowseal installation locations.
             // No BAT file is executed and no user strategy file is modified.
@@ -1358,8 +1470,16 @@ mod windows_app {
             add_text(instance, PAGE_SUBSCRIPTIONS, 140, "ПОДПИСКИ И ИМПОРТ", 20, 18, 600, 34, FONT_HEADING, false);
             add_text(instance, PAGE_SUBSCRIPTIONS, 141, "Единая точка добавления VPN-ссылок и подписок.", 20, 72, 700, 30, FONT_BODY, false);
             add_text(instance, PAGE_SUBSCRIPTIONS, 142, "ПОДДЕРЖИВАЕМЫЕ ФОРМАТЫ", 20, 140, 400, 28, FONT_SMALL, false);
-            add_text(instance, PAGE_SUBSCRIPTIONS, 143, "Парсеры ссылок и загрузчик подписок ещё не подключены. До их готовности приложение не принимает URL и не пытается обновлять конфигурации.", 20, 182, 740, 78, FONT_BODY, false);
-            add_text(instance, PAGE_SUBSCRIPTIONS, 144, "При ошибке обновления будущая версия сохранит последнюю рабочую конфигурацию.", 20, 290, 740, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_SUBSCRIPTIONS, 143, "Импорт локального YAML-профиля (до 4 МиБ). Укажи полный путь к файлу:", 20, 182, 740, 42, FONT_BODY, false);
+            PROFILE_IMPORT_PATH = CreateWindowExW(0, wide("EDIT").as_ptr(), wide("").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 20, 235, 600, 34, PAGE_SUBSCRIPTIONS, 508usize as Handle, instance, null_mut());
+            if !PROFILE_IMPORT_PATH.is_null() {
+                let empty = wide("");
+                SetWindowTheme(PROFILE_IMPORT_PATH, empty.as_ptr(), empty.as_ptr());
+                SendMessageW(PROFILE_IMPORT_PATH, 0x0030, FONT_BODY as usize, 1);
+            }
+            add_button(instance, PAGE_SUBSCRIPTIONS, 506, "Импортировать YAML", 635, 235, 170, 34, FONT_BODY);
+            add_text(instance, PAGE_SUBSCRIPTIONS, 144, "Профиль сохраняется локально. YAML пока не валидируется ядром Mihomo и не запускается.", 20, 292, 740, 54, FONT_SMALL, false);
+            add_text(instance, PAGE_SUBSCRIPTIONS, 145, "Подписки по URL и автоматическое обновление будут отдельным этапом.", 20, 370, 740, 36, FONT_SMALL, false);
 
             // Diagnostics page: real action opens the active log directory.
             add_text(instance, PAGE_DIAGNOSTICS, 150, "ДИАГНОСТИКА", 20, 18, 600, 34, FONT_HEADING, false);
