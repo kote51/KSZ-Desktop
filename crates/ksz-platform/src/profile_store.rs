@@ -419,6 +419,7 @@ mod tests {
     static TEST_ID: AtomicU64 = AtomicU64::new(1);
 
     struct Temp(PathBuf);
+
     impl Temp {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
