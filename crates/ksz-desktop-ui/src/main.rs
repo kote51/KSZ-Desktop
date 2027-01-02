@@ -702,9 +702,7 @@ mod windows_app {
         let line = decode_flowseal_output(bytes);
         let normalized = line.trim();
         if normalized.is_empty() { return; }
-        let lower = normalized.to_ascii_lowercase();
-        let sensitive = ["token=", "password=", "passwd=", "secret=", "authorization:", "access_key=", "api_key="]
-            .iter().any(|needle| lower.contains(needle));
+        let sensitive = logging::is_sensitive_output(normalized);
         let rendered = if sensitive { "[sensitive output line redacted]" } else { normalized };
         match stream {
             ProcessOutputStream::Stderr => {
