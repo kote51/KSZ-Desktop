@@ -35,6 +35,7 @@ pub fn initialize(path: &Path) -> Result<(), String> {
 
 /// Detect credentials in untrusted process output before it reaches either log sink.
 /// The complete line is discarded rather than attempting a lossy partial substitution.
+#[cfg(any(windows, test))]
 pub fn is_sensitive_output(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     const MARKERS: &[&str] = &[
