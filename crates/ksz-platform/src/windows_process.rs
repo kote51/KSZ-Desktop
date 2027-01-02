@@ -141,8 +141,7 @@ pub fn find_running_images(names: &[&str]) -> io::Result<Vec<ProcessIdentity>> {
             break;
         }
         if process_ids.len() >= PROCESS_LIST_MAX_CAPACITY {
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
+            return Err(io::Error::other(
                 "process list exceeded the safe inspection limit",
             ));
         }
