@@ -372,6 +372,48 @@ mod windows_app {
             add_text(instance, PAGE_PROFILES, 133, "Менеджер профилей ещё не подключён. Импорт, редактирование, выбор и удаление появятся после реализации постоянного хранилища.", 20, 182, 740, 78, FONT_BODY, false);
             add_text(instance, PAGE_PROFILES, 134, "Пользовательские файлы не затрагиваются этой preview-сборкой.", 20, 290, 740, 28, FONT_SMALL, false);
 
+            // Read-only discovery of common Flowseal installation locations.
+            // No BAT file is executed and no user strategy file is modified.
+            let mut flowseal_roots = Vec::new();
+            if let Ok(executable) = std::env::current_exe() {
+                if let Some(parent) = executable.parent() {
+                    flowseal_roots.push(parent.to_path_buf());
+                    flowseal_roots.push(parent.join("Flowseal"));
+                }
+            }
+            if let Some(program_files) = std::env::var_os("ProgramFiles") {
+                flowseal_roots.push(std::path::PathBuf::from(program_files).join("Flowseal"));
+            }
+            if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+                flowseal_roots.push(std::path::PathBuf::from(local_app_data).join("Flowseal"));
+            }
+            let flowseal_status = match ksz_platform::FlowsealProbe::discover(flowseal_roots) {
+                Ok(installations) if installations.is_empty() => {
+                    "Flowseal не найден в стандартных папках. BAT-файлы не запускались.".to_string()
+                }
+                Ok(installations) => {
+                    let mut lines = vec![format!("Найдено установок Flowseal: {}", installations.len())];
+                    for installation in installations.iter().take(3) {
+                        lines.push(format!("Папка: {}", installation.root.display()));
+                        lines.push(format!("BAT-сценариев: {}", installation.batch_scripts.len()));
+                        for script in installation.batch_scripts.iter().take(8) {
+                            lines.push(format!("  • {}", script.relative_path.display()));
+                        }
+                        if installation.batch_scripts.len() > 8 {
+                            lines.push("  … список сокращён".to_string());
+                        }
+                    }
+                    lines.join("\\n")
+                }
+                Err(error) => {
+                    logging::error("flowseal", &format!("read-only discovery failed: {error}"));
+                    "Не удалось проверить стандартные папки Flowseal. Подробности — в ksz.log.".to_string()
+                }
+            };
+            add_text(instance, PAGE_PROFILES, 135, "ОБНАРУЖЕНИЕ FLOWSEAL · ТОЛЬКО ЧТЕНИЕ", 20, 350, 600, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_PROFILES, 136, &flowseal_status, 20, 390, 760, 145, FONT_BODY, false);
+            logging::info("flowseal", "completed read-only discovery of standard installation locations");
+
             // Subscriptions page.
             add_text(instance, PAGE_SUBSCRIPTIONS, 140, "ПОДПИСКИ И ИМПОРТ", 20, 18, 600, 34, FONT_HEADING, false);
             add_text(instance, PAGE_SUBSCRIPTIONS, 141, "Единая точка добавления VPN-ссылок и подписок.", 20, 72, 700, 30, FONT_BODY, false);
