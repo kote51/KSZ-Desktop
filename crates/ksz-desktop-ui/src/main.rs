@@ -641,7 +641,7 @@ mod windows_app {
         if PROFILE_IMPORT_PATH.is_null() { return; }
         let length = GetWindowTextLengthW(PROFILE_IMPORT_PATH);
         if length <= 0 || length > 32768 {
-            logging::warn("profiles", "YAML import skipped: file path is empty or too long");
+            logging::info("profiles", "YAML import skipped: file path is empty or too long");
             return;
         }
         let mut path_buffer = vec![0u16; length as usize + 1];
