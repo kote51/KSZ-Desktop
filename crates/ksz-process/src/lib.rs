@@ -317,7 +317,7 @@ impl ProcessSpec {
         let (sender, output) = std::sync::mpsc::sync_channel(128);
 
         let stdout_sender = sender.clone();
-        thread::Builder::new()
+        let stdout_thread = match thread::Builder::new()
             .name("ksz-child-stdout".into())
             .spawn(move || {
                 use std::io::Read;
@@ -339,9 +339,18 @@ impl ProcessSpec {
                         }
                     }
                 }
-            })?;
+            }) {
+            Ok(handle) => handle,
+            Err(error) => {
+                // The child is already running; do not orphan it if its reader
+                // thread cannot be created.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
 
-        thread::Builder::new()
+        if let Err(error) = thread::Builder::new()
             .name("ksz-child-stderr".into())
             .spawn(move || {
                 use std::io::Read;
@@ -363,7 +372,15 @@ impl ProcessSpec {
                         }
                     }
                 }
-            })?;
+            })
+        {
+            // Close the receiver before joining so a blocked sender can exit.
+            let _ = child.kill();
+            let _ = child.wait();
+            drop(output);
+            let _ = stdout_thread.join();
+            return Err(error);
+        }
 
         Ok(ManagedOutputProcess { child, output })
     }
