@@ -6,6 +6,7 @@ mod logging;
 #[rustfmt::skip]
 mod windows_app {
     use crate::logging;
+    use ksz_process::{ManagedOutputProcess, ManagedProcess, ProcessOutputStream, ProcessSpec};
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
     use std::sync::{Mutex, OnceLock};
@@ -23,6 +24,8 @@ mod windows_app {
     const CW_USEDEFAULT: i32 = 0x8000_0000u32 as i32;
     const WM_DESTROY: u32 = 0x0002;
     const WM_COMMAND: u32 = 0x0111;
+    const WM_TIMER: u32 = 0x0113;
+    const FLOWSEAL_POLL_TIMER: usize = 1;
     const WM_CTLCOLORSTATIC: u32 = 0x0138;
     const SW_SHOW: i32 = 5;
     const SW_HIDE: i32 = 0;
@@ -67,8 +70,11 @@ mod windows_app {
     static mut FLOWSEAL_CONSOLE_CHECKBOX: Handle = null_mut();
     static mut FLOWSEAL_SCRIPT_COMBO: Handle = null_mut();
     static mut FLOWSEAL_VALIDATE_BUTTON: Handle = null_mut();
+    static mut FLOWSEAL_LAUNCH_BUTTON: Handle = null_mut();
     static FLOWSEAL_SCRIPT_CHOICES: OnceLock<Mutex<Vec<(ksz_platform::FlowsealInstallation, ksz_platform::FlowsealBatchScript)>>> = OnceLock::new();
     static FLOWSEAL_CONSOLE_PREF_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
+    static FLOWSEAL_EMBEDDED_PROCESS: OnceLock<Mutex<Option<ManagedOutputProcess>>> = OnceLock::new();
+    static FLOWSEAL_CONSOLE_PROCESS: OnceLock<Mutex<Option<ManagedProcess>>> = OnceLock::new();
 
     #[repr(C)]
     struct Point {
@@ -118,6 +124,8 @@ mod windows_app {
         fn TranslateMessage(message: *const Message) -> i32;
         fn DispatchMessageW(message: *const Message) -> LResult;
         fn PostQuitMessage(exit_code: i32);
+        fn SetTimer(hwnd: Handle, timer_id: usize, interval_ms: u32, callback: Option<unsafe extern "system" fn(Handle, u32, usize, u32)>) -> usize;
+        fn KillTimer(hwnd: Handle, timer_id: usize) -> i32;
         fn GetDlgCtrlID(hwnd: Handle) -> i32;
         fn SendMessageW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
     }
@@ -189,11 +197,17 @@ mod windows_app {
                     400 => open_log_folder(),
                     500 => save_flowseal_console_preference(),
                     501 => validate_selected_flowseal_script(),
+                    502 => launch_selected_flowseal_script(),
                     _ => {}
                 }
                 0
             }
+            WM_TIMER if w_param == FLOWSEAL_POLL_TIMER => {
+                poll_flowseal_processes();
+                0
+            }
             WM_DESTROY => {
+                KillTimer(hwnd, FLOWSEAL_POLL_TIMER);
                 logging::info("ui", "main window closed");
                 PostQuitMessage(0);
                 0
@@ -223,6 +237,9 @@ mod windows_app {
         }
         if !FLOWSEAL_VALIDATE_BUTTON.is_null() {
             ShowWindow(FLOWSEAL_VALIDATE_BUTTON, if page == 1 { SW_SHOW } else { SW_HIDE });
+        }
+        if !FLOWSEAL_LAUNCH_BUTTON.is_null() {
+            ShowWindow(FLOWSEAL_LAUNCH_BUTTON, if page == 1 { SW_SHOW } else { SW_HIDE });
         }
         logging::debug("ui", &format!("navigation page={page}"));
     }
@@ -291,6 +308,145 @@ mod windows_app {
         match ksz_platform::FlowsealProbe::resolve_batch_script(installation, script) {
             Ok(path) => logging::info("flowseal", &format!("selected BAT validated; root={} script={}", installation.root.display(), path.display())),
             Err(error) => logging::error("flowseal", &format!("selected BAT validation failed; script={}: {error}", script.relative_path.display())),
+        }
+    }
+
+    unsafe fn launch_selected_flowseal_script() {
+        let Some(combo) = (!FLOWSEAL_SCRIPT_COMBO.is_null()).then_some(FLOWSEAL_SCRIPT_COMBO) else {
+            logging::error("flowseal", "script selector is unavailable");
+            return;
+        };
+        let selected = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+        let choices = FLOWSEAL_SCRIPT_CHOICES.get_or_init(|| Mutex::new(Vec::new()));
+        let Ok(choices) = choices.lock() else {
+            logging::error("flowseal", "BAT scenario list is unavailable");
+            return;
+        };
+        if selected < 0 || selected as usize >= choices.len() {
+            logging::error("flowseal", "launch rejected: no BAT scenario selected");
+            return;
+        }
+        let (installation, script) = &choices[selected as usize];
+        let path = match ksz_platform::FlowsealProbe::resolve_batch_script(installation, script) {
+            Ok(path) => path,
+            Err(error) => {
+                logging::error("flowseal", &format!("launch rejected by BAT path validation: {error}"));
+                return;
+            }
+        };
+        let working_directory = path.parent().unwrap_or(&installation.root).to_path_buf();
+        drop(choices);
+
+        let separate = !FLOWSEAL_CONSOLE_CHECKBOX.is_null()
+            && SendMessageW(FLOWSEAL_CONSOLE_CHECKBOX, BM_GETCHECK, 0, 0) as usize == BST_CHECKED;
+        let command_processor = std::env::var_os("COMSPEC")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("SystemRoot").map(|root| std::path::PathBuf::from(root).join("System32").join("cmd.exe")));
+        let Some(command_processor) = command_processor else {
+            logging::error("flowseal", "cannot locate Windows command processor");
+            return;
+        };
+        let command_line = format!("\"{}\"", path.display());
+        let spec = ProcessSpec::new(command_processor)
+            .args(["/D", "/S", "/C"])
+            .arg(command_line)
+            .working_directory(working_directory);
+
+        if separate {
+            let state = FLOWSEAL_CONSOLE_PROCESS.get_or_init(|| Mutex::new(None));
+            let Ok(mut state) = state.lock() else {
+                logging::error("flowseal", "console process state is unavailable");
+                return;
+            };
+            if state.is_some() {
+                logging::error("flowseal", "launch rejected: previous Flowseal console process is still running");
+                return;
+            }
+            match spec.spawn_console() {
+                Ok(process) => {
+                    logging::info("flowseal", &format!("BAT launched in separate console; pid={}", process.id()));
+                    *state = Some(process);
+                }
+                Err(error) => logging::error("flowseal", &format!("separate-console BAT launch failed: {error}")),
+            }
+        } else {
+            let state = FLOWSEAL_EMBEDDED_PROCESS.get_or_init(|| Mutex::new(None));
+            let Ok(mut state) = state.lock() else {
+                logging::error("flowseal", "embedded process state is unavailable");
+                return;
+            };
+            if state.is_some() {
+                logging::error("flowseal", "launch rejected: previous embedded Flowseal process is still running");
+                return;
+            }
+            match spec.spawn_with_output() {
+                Ok(process) => {
+                    logging::info("flowseal", &format!("BAT launched with embedded output capture; pid={}", process.id()));
+                    *state = Some(process);
+                }
+                Err(error) => logging::error("flowseal", &format!("embedded BAT launch failed: {error}")),
+            }
+        }
+    }
+
+    fn poll_flowseal_processes() {
+        let embedded = FLOWSEAL_EMBEDDED_PROCESS.get_or_init(|| Mutex::new(None));
+        if let Ok(mut state) = embedded.lock() {
+            if let Some(process) = state.as_mut() {
+                loop {
+                    match process.try_recv_output() {
+                        Ok(chunk) => {
+                            let text = String::from_utf8_lossy(&chunk.bytes);
+                            for line in text.lines() {
+                                let normalized = line.trim();
+                                if normalized.is_empty() { continue; }
+                                let lower = normalized.to_ascii_lowercase();
+                                if ["token=", "password=", "passwd=", "secret=", "authorization:", "access_key=", "api_key="]
+                                    .iter().any(|needle| lower.contains(needle))
+                                {
+                                    logging::info("flowseal.output", "[sensitive output line redacted]");
+                                } else if chunk.stream == ProcessOutputStream::Stderr {
+                                    logging::error("flowseal.stderr", normalized);
+                                } else {
+                                    logging::info("flowseal.stdout", normalized);
+                                }
+                            }
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            match process.try_wait() {
+                                Ok(Some(status)) => {
+                                    logging::info("flowseal", &format!("embedded BAT process exited; success={} code={:?}", status.success(), status.code()));
+                                    *state = None;
+                                }
+                                Ok(None) => {}
+                                Err(error) => {
+                                    logging::error("flowseal", &format!("cannot query embedded BAT process: {error}"));
+                                    *state = None;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let console = FLOWSEAL_CONSOLE_PROCESS.get_or_init(|| Mutex::new(None));
+        if let Ok(mut state) = console.lock() {
+            if let Some(process) = state.as_mut() {
+                match process.try_wait() {
+                    Ok(Some(status)) => {
+                        logging::info("flowseal", &format!("separate-console BAT process exited; success={} code={:?}", status.success(), status.code()));
+                        *state = None;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        logging::error("flowseal", &format!("cannot query separate-console BAT process: {error}"));
+                        *state = None;
+                    }
+                }
+            }
         }
     }
 
@@ -466,6 +622,8 @@ mod windows_app {
             FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить выбранный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
             if !FLOWSEAL_VALIDATE_BUTTON.is_null() { SendMessageW(FLOWSEAL_VALIDATE_BUTTON, 0x0030, FONT_BODY as usize, 1); }
             logging::info("flowseal", &format!("read-only discovery complete; selectable BAT scripts={choices_count}"));
+            FLOWSEAL_LAUNCH_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Запустить выбранный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 565, 220, 38, PAGE_PROFILES, 502usize as Handle, instance, null_mut());
+            if !FLOWSEAL_LAUNCH_BUTTON.is_null() { SendMessageW(FLOWSEAL_LAUNCH_BUTTON, 0x0030, FONT_BODY as usize, 1); }
 
             // Subscriptions page.
             add_text(instance, PAGE_SUBSCRIPTIONS, 140, "ПОДПИСКИ И ИМПОРТ", 20, 18, 600, 34, FONT_HEADING, false);
@@ -530,6 +688,7 @@ mod windows_app {
             let log_dir_wide = wide(log_dir.to_string_lossy().as_ref()).into_boxed_slice();
             LOG_DIR_PTR = Box::into_raw(log_dir_wide) as *const u16;
 
+            SetTimer(hwnd, FLOWSEAL_POLL_TIMER, 250, None);
             show_page(0);
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
