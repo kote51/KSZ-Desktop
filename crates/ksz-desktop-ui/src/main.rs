@@ -807,23 +807,16 @@ mod windows_app {
                 SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x0030, FONT_BODY as usize, 1);
                 if let Some(choices) = FLOWSEAL_SCRIPT_CHOICES.get() {
                     if let Ok(choices) = choices.lock() {
-                        let mut preferred_index = 0usize;
-                        let mut current_index = 0usize;
-                        let mut service_script_index = None;
+                        let preferred_index = choices.iter()
+                            .position(|(_, script)| {
+                                script.relative_path.file_name().and_then(|name| name.to_str())
+                                    .is_some_and(|name| name.eq_ignore_ascii_case("service.bat"))
+                            })
+                            .unwrap_or(0);
                         for (installation, script) in choices.iter() {
-                            if script.relative_path.file_name().and_then(|name| name.to_str())
-                                .is_some_and(|name| name.eq_ignore_ascii_case("service.bat"))
-                                && service_script_index.is_none()
-                            {
-                                service_script_index = Some(current_index);
-                            }
                             let label = format!("{} — {}", installation.root.display(), script.relative_path.display());
                             let label_wide = wide(&label);
                             SendMessageW(FLOWSEAL_SCRIPT_COMBO, CB_ADDSTRING, 0, label_wide.as_ptr() as isize);
-                            current_index += 1;
-                        }
-                        if let Some(index) = service_script_index {
-                            preferred_index = index;
                         }
                         if choices_count > 0 {
                             SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x014E, preferred_index, 0);
