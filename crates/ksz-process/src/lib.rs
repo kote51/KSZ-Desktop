@@ -159,6 +159,38 @@ impl ProcessSpec {
         let child = command.spawn()?;
         Ok(ManagedProcess { child })
     }
+
+    /// Spawn the executable in a dedicated Windows console window.
+    #[cfg(windows)]
+    pub fn spawn_console(&self) -> io::Result<ManagedProcess> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+
+        if self.program.as_os_str().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "process executable path is empty",
+            ));
+        }
+
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NEW_CONSOLE);
+        if let Some(directory) = &self.working_directory {
+            command.current_dir(directory);
+        }
+        if self.clear_environment {
+            command.env_clear();
+        }
+        command.envs(&self.environment);
+
+        let child = command.spawn()?;
+        Ok(ManagedProcess { child })
+    }
 }
 
 /// Owned handle to a child process. Dropping this value does not terminate the
