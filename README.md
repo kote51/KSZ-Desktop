@@ -2,7 +2,7 @@
 
 A Windows 10/11 x64 desktop controller for independent DPI and VPN engines.
 
-> **Development status:** interactive preview shell. The native Windows window now has working section navigation for Overview, Profiles, Subscriptions, Diagnostics, and Settings. The Diagnostics screen can open the active log directory. The preview still does not start or stop network engines, import configurations, or change Windows network state.
+> **Development status:** interactive preview shell. The native Windows window now has working section navigation for Overview, Profiles, Subscriptions, Diagnostics, and Settings. The Diagnostics screen can open the active log directory. Mihomo profile storage and local YAML import are implemented; imported files are stored as opaque configurations and are not yet validated by Mihomo or activated. The preview does not change Windows network state.
 
 ## Planned operating modes
 
@@ -20,10 +20,12 @@ Mihomo Core is the first planned native VPN backend. Third-party clients will be
 - Read-only Flowseal installation probe and Windows process identity inspection.
 - Native Win32 preview with functional navigation across five sections.
 - Diagnostics screen with a working action to open the single-file log directory.
+- Bounded local Mihomo profile storage (4 MiB per config), with import, list, rename, duplicate, export, and delete operations in the platform layer.
+- Native UI for selecting a YAML file, importing it, and selecting a saved profile; import does not start or apply the configuration.
 - Session logger truncates the previous log at startup; diagnostic engine-event sink is ready for supervisor integration.
 - Windows and Ubuntu CI for formatting, tests, and Clippy.
 
-The preview's mode cards and profile/subscription/settings descriptions are informational. Engine adapters, persistent profile storage, subscription parsers, and actual mode controls are not yet connected.
+The preview's mode cards and subscription/settings descriptions remain informational. Mihomo profile storage and local YAML import are connected, but subscription URL parsing, Mihomo Core validation, proxy selection, runtime activation, and actual mode controls are not yet connected.
 
 ## Roadmap
 
