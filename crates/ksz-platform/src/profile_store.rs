@@ -333,10 +333,12 @@ fn validate_name(name: &str) -> io::Result<()> {
     let trimmed = name.trim();
     if trimmed.is_empty()
         || trimmed.len() > 120
-        || trimmed.chars().any(|character| character.is_control() || matches!(character, '/' | '\\'))
+        || trimmed.chars().any(|character| {
+            character.is_control() || matches!(character, '/' | '\\')
+        })
     {
         return Err(invalid(
-            "profile name must be 1-120 bytes and contain no control characters",
+            "profile name must be 1-120 bytes and contain no path separators or control characters",
         ));
     }
     Ok(())
