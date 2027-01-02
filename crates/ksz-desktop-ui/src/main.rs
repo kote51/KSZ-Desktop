@@ -111,6 +111,7 @@ mod windows_app {
     static FLOWSEAL_CONSOLE_PROCESS: OnceLock<Mutex<Option<ManagedProcess>>> = OnceLock::new();
     static FLOWSEAL_SERVICE_MENU_TARGET: OnceLock<Mutex<Option<(std::path::PathBuf, std::path::PathBuf)>>> = OnceLock::new();
     static FLOWSEAL_PROCESS_JOBS: OnceLock<Mutex<Vec<(u32, WindowsJob)>>> = OnceLock::new();
+    static PROFILE_STORE: OnceLock<ksz_platform::profile_store::ProfileStore> = OnceLock::new();
 
     #[repr(C)]
     struct Point {
@@ -1213,10 +1214,33 @@ mod windows_app {
 
             // Profiles page.
             add_text(instance, PAGE_PROFILES, 130, "ПРОФИЛИ", 20, 18, 600, 34, FONT_HEADING, false);
-            add_text(instance, PAGE_PROFILES, 131, "Здесь будут храниться конфигурации DPI и VPN.", 20, 72, 700, 30, FONT_BODY, false);
-            add_text(instance, PAGE_PROFILES, 132, "ХРАНИЛИЩЕ ПРОФИЛЕЙ", 20, 140, 400, 28, FONT_SMALL, false);
-            add_text(instance, PAGE_PROFILES, 133, "Менеджер профилей ещё не подключён. Импорт, редактирование, выбор и удаление появятся после реализации постоянного хранилища.", 20, 182, 740, 78, FONT_BODY, false);
-            add_text(instance, PAGE_PROFILES, 134, "Пользовательские файлы не затрагиваются этой preview-сборкой.", 20, 290, 740, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_PROFILES, 131, "Локальное хранилище конфигураций Mihomo. Проверка YAML и запуск ядра будут отдельными этапами.", 20, 72, 740, 48, FONT_BODY, false);
+            add_text(instance, PAGE_PROFILES, 132, "СОХРАНЁННЫЕ ПРОФИЛИ", 20, 140, 400, 28, FONT_SMALL, false);
+            let profile_root = std::env::var_os("LOCALAPPDATA")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::env::temp_dir())
+                .join("KSZ-Desktop")
+                .join("profiles");
+            let profile_status = match ksz_platform::profile_store::ProfileStore::open(&profile_root) {
+                Ok(store) => {
+                    let _ = PROFILE_STORE.set(store);
+                    match PROFILE_STORE.get().expect("profile store initialized").list() {
+                        Ok(profiles) if profiles.is_empty() => format!("Хранилище готово: {}\\nПока нет сохранённых профилей. Импорт будет подключён следующим шагом.", profile_root.display()),
+                        Ok(profiles) => {
+                            let mut lines = vec![format!("Профилей: {}", profiles.len())];
+                            for profile in profiles.iter().take(12) {
+                                lines.push(format!("• {} · {} байт", profile.name, profile.config_bytes));
+                            }
+                            if profiles.len() > 12 { lines.push("Показаны первые 12 профилей.".to_string()); }
+                            lines.join("\\n")
+                        }
+                        Err(error) => format!("Не удалось прочитать список профилей: {error}"),
+                    }
+                }
+                Err(error) => format!("Не удалось открыть хранилище профилей: {error}"),
+            };
+            add_text(instance, PAGE_PROFILES, 133, &profile_status, 20, 182, 740, 125, FONT_BODY, false);
+            add_text(instance, PAGE_PROFILES, 134, "Конфигурации пока не запускаются и не применяются. Исходные DPI/Flowseal-настройки не затрагиваются.", 20, 325, 740, 48, FONT_SMALL, false);
 
             // Read-only discovery of common Flowseal installation locations.
             // No BAT file is executed and no user strategy file is modified.
