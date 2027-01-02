@@ -53,8 +53,8 @@ jobs:
           settings, or other network configuration are changed.
 
           Extract the complete folder to a writable location and run KSZ.exe.
-          The data directory is reserved for future portable profile storage;
-          this preview does not yet implement profile persistence.
+          Local Mihomo profiles are stored under the application data directory.
+          YAML import is available, but configs are not validated or activated yet.
 
           Build metadata is in build-info.txt.
           '@ | Set-Content -Path (Join-Path $stage "README.txt") -Encoding utf8
