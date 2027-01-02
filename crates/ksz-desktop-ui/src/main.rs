@@ -7,6 +7,7 @@ mod logging;
 mod windows_app {
     use crate::logging;
     use ksz_process::{ManagedOutputProcess, ManagedProcess, ProcessOutputStream, ProcessSpec};
+    use ksz_process::windows_job::WindowsJob;
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
     use std::sync::{Mutex, OnceLock};
@@ -86,6 +87,7 @@ mod windows_app {
     static FLOWSEAL_EMBEDDED_PROCESS: OnceLock<Mutex<Option<ManagedOutputProcess>>> = OnceLock::new();
     static FLOWSEAL_CONSOLE_PROCESS: OnceLock<Mutex<Option<ManagedProcess>>> = OnceLock::new();
     static FLOWSEAL_SERVICE_MENU_TARGET: OnceLock<Mutex<Option<(std::path::PathBuf, std::path::PathBuf)>>> = OnceLock::new();
+    static FLOWSEAL_PROCESS_JOBS: OnceLock<Mutex<Vec<WindowsJob>>> = OnceLock::new();
 
     #[repr(C)]
     struct Point {
@@ -165,6 +167,7 @@ mod windows_app {
     unsafe extern "system" {
         fn ShellExecuteW(hwnd: Handle, operation: *const u16, file: *const u16,
             parameters: *const u16, directory: *const u16, show_command: i32) -> Handle;
+        fn IsUserAnAdmin() -> i32;
     }
 
     fn wide(value: &str) -> Vec<u16> {
@@ -247,6 +250,7 @@ mod windows_app {
             }
             WM_DESTROY => {
                 KillTimer(hwnd, FLOWSEAL_POLL_TIMER);
+                shutdown_flowseal_processes();
                 logging::info("ui", "main window closed");
                 PostQuitMessage(0);
                 0
@@ -476,7 +480,13 @@ mod windows_app {
         }
         // /S /C requires the doubled outer quotes so paths containing spaces remain
         // a single executable path after cmd.exe applies its quote-stripping rules.
-        let command_line = format!("\"\"{}\"\"", path_text);
+        let command_line = format!("call \"{}\"", path_text);
+        let elevated = IsUserAnAdmin() != 0;
+        logging::info("flowseal", &format!(
+            "additional BAT launch requested; script={} working_directory={} elevated={} console={}",
+            path.display(), working_directory.display(), elevated,
+            if separate { "separate" } else { "embedded" }
+        ));
         let spec = ProcessSpec::new(command_processor)
             .args(["/D", "/S", "/C"])
             .arg(command_line)
@@ -494,7 +504,20 @@ mod windows_app {
             }
             match spec.spawn_console() {
                 Ok(process) => {
-                    logging::info("flowseal", &format!("BAT launched in separate console; pid={}", process.id()));
+                    let pid = process.id();
+                    match process.assign_to_job() {
+                        Ok(job) => {
+                            if let Ok(mut jobs) = FLOWSEAL_PROCESS_JOBS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+                                jobs.push(job);
+                            } else {
+                                logging::error("flowseal", "cannot retain process Job Object; direct child will be stopped on app exit");
+                            }
+                        }
+                        Err(error) => logging::error("flowseal", &format!(
+                            "cannot contain BAT process tree in Windows Job Object; direct child cleanup only; error={error}"
+                        )),
+                    }
+                    logging::info("flowseal", &format!("BAT launched in separate console; pid={pid}"));
                     *state = Some(process);
                 }
                 Err(error) => logging::error("flowseal", &format!("separate-console BAT launch failed: {error}")),
@@ -511,10 +534,67 @@ mod windows_app {
             }
             match spec.spawn_with_output() {
                 Ok(process) => {
-                    logging::info("flowseal", &format!("BAT launched with embedded output capture; pid={}", process.id()));
+                    let pid = process.id();
+                    match process.assign_to_job() {
+                        Ok(job) => {
+                            if let Ok(mut jobs) = FLOWSEAL_PROCESS_JOBS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+                                jobs.push(job);
+                            } else {
+                                logging::error("flowseal", "cannot retain process Job Object; direct child will be stopped on app exit");
+                            }
+                        }
+                        Err(error) => logging::error("flowseal", &format!(
+                            "cannot contain BAT process tree in Windows Job Object; direct child cleanup only; error={error}"
+                        )),
+                    }
+                    logging::info("flowseal", &format!("BAT launched with embedded output capture; pid={pid}"));
                     *state = Some(process);
                 }
                 Err(error) => logging::error("flowseal", &format!("embedded BAT launch failed: {error}")),
+            }
+        }
+    }
+
+    fn shutdown_flowseal_processes() {
+        // Closing the private Job Objects terminates only process trees launched
+        // by this KSZ instance. The elevated service.bat menu is intentionally
+        // outside this ownership boundary and is never stopped here.
+        let jobs = FLOWSEAL_PROCESS_JOBS.get_or_init(|| Mutex::new(Vec::new()));
+        if let Ok(mut jobs) = jobs.lock() {
+            let count = jobs.len();
+            jobs.clear();
+            if count > 0 {
+                logging::info("flowseal", &format!("closed {count} owned process Job Object(s); Flowseal BAT process trees stopped"));
+            }
+        }
+
+        let embedded = FLOWSEAL_EMBEDDED_PROCESS.get_or_init(|| Mutex::new(None));
+        if let Ok(mut state) = embedded.lock() {
+            if let Some(mut process) = state.take() {
+                match process.terminate(std::time::Duration::from_millis(300)) {
+                    Ok(status) => logging::info("flowseal", &format!(
+                        "embedded BAT direct child stopped during app shutdown; success={} code={:?}",
+                        status.success(), status.code()
+                    )),
+                    Err(error) => logging::error("flowseal", &format!(
+                        "failed to stop embedded BAT direct child during app shutdown: {error}"
+                    )),
+                }
+            }
+        }
+
+        let console = FLOWSEAL_CONSOLE_PROCESS.get_or_init(|| Mutex::new(None));
+        if let Ok(mut state) = console.lock() {
+            if let Some(mut process) = state.take() {
+                match process.terminate(std::time::Duration::from_millis(300)) {
+                    Ok(status) => logging::info("flowseal", &format!(
+                        "separate-console BAT direct child stopped during app shutdown; success={} code={:?}",
+                        status.success(), status.code()
+                    )),
+                    Err(error) => logging::error("flowseal", &format!(
+                        "failed to stop separate-console BAT direct child during app shutdown: {error}"
+                    )),
+                }
             }
         }
     }
@@ -528,7 +608,14 @@ mod windows_app {
             .iter().any(|needle| lower.contains(needle));
         let rendered = if sensitive { "[sensitive output line redacted]" } else { normalized };
         match stream {
-            ProcessOutputStream::Stderr => logging::error("flowseal.stderr", rendered),
+            ProcessOutputStream::Stderr => {
+                let raw_hex = if sensitive {
+                    "[redacted]".to_string()
+                } else {
+                    bytes.iter().take(96).map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ")
+                };
+                logging::error("flowseal.stderr", &format!("{rendered} [raw_hex={raw_hex}]"));
+            }
             ProcessOutputStream::Stdout => logging::info("flowseal.stdout", rendered),
         }
         unsafe {
