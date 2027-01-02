@@ -23,4 +23,5 @@ version = "0.1.0"
 dependencies = [
  "ksz-core",
  "ksz-platform",
+ "ksz-process",
 ]
