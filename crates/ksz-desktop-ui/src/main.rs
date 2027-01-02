@@ -745,7 +745,6 @@ mod windows_app {
             Ok(profile) => {
                 let status = refresh_profile_items();
                 populate_profile_combo();
-                show_selected_profile();
                 logging::info("profiles", &format!("YAML profile imported: id={} bytes={}", profile.id, profile.config_bytes));
                 if !PROFILE_STATUS_LABEL.is_null() {
                     let message = wide(&format!("Импортирован «{}». {status}", profile.name));
@@ -1432,10 +1431,10 @@ mod windows_app {
                 SetWindowTheme(PROFILE_COMBO, empty.as_ptr(), empty.as_ptr());
                 SendMessageW(PROFILE_COMBO, 0x0030, FONT_BODY as usize, 1);
                 populate_profile_combo();
-                show_selected_profile();
             }
             PROFILE_STATUS_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Выбор профиля не запускает и не применяет конфигурацию.").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 330, 740, 52, PAGE_PROFILES, 509usize as Handle, instance, null_mut());
             if !PROFILE_STATUS_LABEL.is_null() { SendMessageW(PROFILE_STATUS_LABEL, 0x0030, FONT_SMALL as usize, 1); }
+            show_selected_profile();
             add_text(instance, PAGE_PROFILES, 510, "Импорт YAML — на вкладке «Подписки и импорт». DPI и Flowseal не затрагиваются.", 20, 390, 740, 38, FONT_SMALL, false);
 
             // Read-only discovery of common Flowseal installation locations.
