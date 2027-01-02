@@ -291,7 +291,7 @@ mod windows_app {
         CreateWindowExW(
             0, class.as_ptr(), title.as_ptr(),
             WS_CHILD | if visible { WS_VISIBLE } else { 0 },
-            260, 155, 820, 555, parent, id as usize as Handle,
+            260, 155, 820, 620, parent, id as usize as Handle,
             instance, null_mut(),
         )
     }
