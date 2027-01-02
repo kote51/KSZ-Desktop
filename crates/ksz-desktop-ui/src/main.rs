@@ -706,12 +706,9 @@ mod windows_app {
         let rendered = if sensitive { "[sensitive output line redacted]" } else { normalized };
         match stream {
             ProcessOutputStream::Stderr => {
-                let raw_hex = if sensitive {
-                    "[redacted]".to_string()
-                } else {
-                    bytes.iter().take(96).map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ")
-                };
-                logging::error("flowseal.stderr", &format!("{rendered} [raw_hex={raw_hex}]"));
+                // Never persist raw process-output bytes: hex encoding would bypass
+                // textual secret redaction for credentials in unfamiliar formats.
+                logging::error("flowseal.stderr", &format!("{rendered} [bytes={}]", bytes.len()));
             }
             ProcessOutputStream::Stdout => logging::info("flowseal.stdout", rendered),
         }
