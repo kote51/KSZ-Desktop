@@ -10,3 +10,4 @@ path = "src/main.rs"
 
 [dependencies]
 ksz-core = { path = "../ksz-core" }
+ksz-platform = { path = "../ksz-platform" }
