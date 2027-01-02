@@ -8,7 +8,7 @@ mod windows_app {
     use crate::logging;
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
 
     type Handle = *mut c_void;
     type WParam = usize;
@@ -67,7 +67,7 @@ mod windows_app {
     static mut FLOWSEAL_CONSOLE_CHECKBOX: Handle = null_mut();
     static mut FLOWSEAL_SCRIPT_COMBO: Handle = null_mut();
     static mut FLOWSEAL_VALIDATE_BUTTON: Handle = null_mut();
-    static mut FLOWSEAL_SCRIPT_CHOICES: Vec<(ksz_platform::FlowsealInstallation, ksz_platform::FlowsealBatchScript)> = Vec::new();
+    static FLOWSEAL_SCRIPT_CHOICES: OnceLock<Mutex<Vec<(ksz_platform::FlowsealInstallation, ksz_platform::FlowsealBatchScript)>>> = OnceLock::new();
     static FLOWSEAL_CONSOLE_PREF_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 
     #[repr(C)]
@@ -278,11 +278,16 @@ mod windows_app {
             return;
         }
         let selected = SendMessageW(FLOWSEAL_SCRIPT_COMBO, CB_GETCURSEL, 0, 0);
-        if selected < 0 || selected as usize >= FLOWSEAL_SCRIPT_CHOICES.len() {
+        let choices = FLOWSEAL_SCRIPT_CHOICES.get_or_init(|| Mutex::new(Vec::new()));
+        let Ok(choices) = choices.lock() else {
+            logging::error("flowseal", "BAT scenario list is unavailable");
+            return;
+        };
+        if selected < 0 || selected as usize >= choices.len() {
             logging::error("flowseal", "no BAT scenario selected");
             return;
         }
-        let (installation, script) = &FLOWSEAL_SCRIPT_CHOICES[selected as usize];
+        let (installation, script) = &choices[selected as usize];
         match ksz_platform::FlowsealProbe::resolve_batch_script(installation, script) {
             Ok(path) => logging::info("flowseal", &format!("selected BAT validated; root={} script={}", installation.root.display(), path.display())),
             Err(error) => logging::error("flowseal", &format!("selected BAT validation failed; script={}: {error}", script.relative_path.display())),
@@ -419,6 +424,7 @@ mod windows_app {
             }
             flowseal_roots.sort();
             flowseal_roots.dedup();
+            let mut script_choices = Vec::new();
             let flowseal_installations = ksz_platform::FlowsealProbe::discover(flowseal_roots);
             let flowseal_status = match flowseal_installations {
                 Ok(installations) if installations.is_empty() => "Flowseal не найден в стандартных папках. BAT-файлы не запускались.".to_string(),
@@ -429,7 +435,7 @@ mod windows_app {
                         lines.push(format!("BAT-сценариев: {}", installation.batch_scripts.len()));
                         for script in installation.batch_scripts.iter().take(5) {
                             lines.push(format!("  • {}", script.relative_path.display()));
-                            FLOWSEAL_SCRIPT_CHOICES.push((installation.clone(), script.clone()));
+                            script_choices.push((installation.clone(), script.clone()));
                         }
                     }
                     lines.join("\n")
@@ -441,19 +447,25 @@ mod windows_app {
             };
             add_text(instance, PAGE_PROFILES, 135, "ОБНАРУЖЕНИЕ FLOWSEAL · ТОЛЬКО ЧТЕНИЕ", 20, 350, 600, 28, FONT_SMALL, false);
             add_text(instance, PAGE_PROFILES, 136, &flowseal_status, 20, 390, 760, 125, FONT_BODY, false);
+            let choices_count = script_choices.len();
+            let _ = FLOWSEAL_SCRIPT_CHOICES.set(Mutex::new(script_choices));
             FLOWSEAL_SCRIPT_COMBO = CreateWindowExW(0, wide("COMBOBOX").as_ptr(), wide("").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, 20, 520, 500, 220, PAGE_PROFILES, 510usize as Handle, instance, null_mut());
             if !FLOWSEAL_SCRIPT_COMBO.is_null() {
                 SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x0030, FONT_BODY as usize, 1);
-                for (installation, script) in &FLOWSEAL_SCRIPT_CHOICES {
+                if let Some(choices) = FLOWSEAL_SCRIPT_CHOICES.get() {
+                    if let Ok(choices) = choices.lock() {
+                        for (installation, script) in choices.iter() {
                     let label = format!("{} — {}", installation.root.display(), script.relative_path.display());
                     let label_wide = wide(&label);
                     SendMessageW(FLOWSEAL_SCRIPT_COMBO, CB_ADDSTRING, 0, label_wide.as_ptr() as isize);
+                        }
+                    }
                 }
-                if !FLOWSEAL_SCRIPT_CHOICES.is_empty() { SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x014E, 0, 0); }
+                if choices_count > 0 { SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x014E, 0, 0); }
             }
             FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить выбранный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
             if !FLOWSEAL_VALIDATE_BUTTON.is_null() { SendMessageW(FLOWSEAL_VALIDATE_BUTTON, 0x0030, FONT_BODY as usize, 1); }
-            logging::info("flowseal", &format!("read-only discovery complete; selectable BAT scripts={}", FLOWSEAL_SCRIPT_CHOICES.len()));
+            logging::info("flowseal", &format!("read-only discovery complete; selectable BAT scripts={choices_count}"));
 
             // Subscriptions page.
             add_text(instance, PAGE_SUBSCRIPTIONS, 140, "ПОДПИСКИ И ИМПОРТ", 20, 18, 600, 34, FONT_HEADING, false);
