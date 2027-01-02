@@ -374,9 +374,9 @@ mod windows_app {
         // in a batch-file command, so convert it to a normal Win32 path first.
         let cmd_compatible_path = |value: &std::path::Path| -> std::path::PathBuf {
             let text = value.to_string_lossy();
-            if let Some(rest) = text.strip_prefix(r"\\\\?\\UNC\\") {
-                std::path::PathBuf::from(format!(r"\\\\{}", rest))
-            } else if let Some(rest) = text.strip_prefix(r"\\\\?\\") {
+            if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+                std::path::PathBuf::from(format!(r"\\{}", rest))
+            } else if let Some(rest) = text.strip_prefix(r"\\?\") {
                 std::path::PathBuf::from(rest)
             } else {
                 value.to_path_buf()
