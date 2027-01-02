@@ -478,8 +478,8 @@ mod windows_app {
             logging::error("flowseal", "launch rejected: BAT path contains cmd.exe metacharacters");
             return;
         }
-        // /S /C requires the doubled outer quotes so paths containing spaces remain
-        // a single executable path after cmd.exe applies its quote-stripping rules.
+        // Invoke the BAT through CALL so cmd.exe returns its exit status reliably
+        // and paths containing spaces remain a single quoted argument.
         let command_line = format!("call \"{}\"", path_text);
         let elevated = IsUserAnAdmin() != 0;
         logging::info("flowseal", &format!(
