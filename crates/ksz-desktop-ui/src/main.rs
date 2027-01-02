@@ -533,7 +533,7 @@ mod windows_app {
                                 "cannot contain BAT process tree in Windows Job Object; aborting launch; error={error}"
                             ));
                             match process.terminate(std::time::Duration::ZERO) {
-                                Ok(status) => logging::warn("flowseal", &format!(
+                                Ok(status) => logging::info("flowseal", &format!(
                                     "uncontained BAT direct child terminated after Job Object assignment failure; success={} code={:?}",
                                     status.success(), status.code()
                                 )),
