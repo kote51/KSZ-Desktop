@@ -625,6 +625,8 @@ mod windows_app {
                 if let Some(parent) = executable.parent() {
                     flowseal_roots.push(parent.to_path_buf());
                     flowseal_roots.push(parent.join("Flowseal"));
+                    // Portable layout used by this installation: <app>/data/Flowseal.
+                    flowseal_roots.push(parent.join("data").join("Flowseal"));
                 }
             }
             if let Some(program_files) = std::env::var_os("ProgramFiles") {
