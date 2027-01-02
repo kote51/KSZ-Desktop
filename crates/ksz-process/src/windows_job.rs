@@ -78,6 +78,10 @@ pub struct WindowsJob {
 impl WindowsJob {
     /// Create a kill-on-close job and assign the retained KSZ child handle.
     pub fn assign(process: &ManagedProcess) -> io::Result<Self> {
+        Self::assign_handle(process.raw_process_handle())
+    }
+
+    pub(crate) fn assign_handle(process_handle: Handle) -> io::Result<Self> {
         let handle = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
         if handle.is_null() {
             return Err(io::Error::last_os_error());
@@ -99,8 +103,7 @@ impl WindowsJob {
             return Err(io::Error::last_os_error());
         }
 
-        let assigned =
-            unsafe { AssignProcessToJobObject(job.handle, process.raw_process_handle()) };
+        let assigned = unsafe { AssignProcessToJobObject(job.handle, process_handle) };
         if assigned == 0 {
             return Err(io::Error::last_os_error());
         }
