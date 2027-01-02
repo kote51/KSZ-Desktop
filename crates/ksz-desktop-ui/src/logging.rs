@@ -76,7 +76,11 @@ fn write(level: &str, target: &str, message: &str) {
         level,
         target,
         bounded_message,
-        if message.chars().count() > MAX_LOG_LINE_CHARS { " [line truncated]" } else { "" }
+        if message.chars().count() > MAX_LOG_LINE_CHARS {
+            " [line truncated]"
+        } else {
+            ""
+        }
     );
     let used = LOG_BYTES.load(Ordering::Relaxed);
     if used >= MAX_LOG_BYTES {
