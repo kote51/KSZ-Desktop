@@ -319,3 +319,192 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 }
+
+
+/// Which redirected stream produced a child-process output chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessOutputStream {
+    Stdout,
+    Stderr,
+}
+
+/// Raw bytes emitted by a child process. The UI/logger owns decoding so invalid
+/// UTF-8 from third-party BAT scripts cannot crash the process supervisor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessOutputChunk {
+    pub stream: ProcessOutputStream,
+    pub bytes: Vec<u8>,
+}
+
+/// A child process with stdout/stderr drained on dedicated reader threads.
+///
+/// The channel is bounded to prevent unbounded memory growth. Callers must
+/// continuously drain output with `try_recv_output`; when full, readers apply
+/// backpressure to the child rather than dropping diagnostics.
+#[derive(Debug)]
+pub struct ManagedOutputProcess {
+    child: Child,
+    output: std::sync::mpsc::Receiver<ProcessOutputChunk>,
+}
+
+impl ProcessSpec {
+    /// Spawn a child with stdout/stderr captured as raw byte chunks.
+    ///
+    /// No shell is inserted implicitly: callers must explicitly choose a
+    /// command interpreter (for example cmd.exe) and provide its arguments.
+    pub fn spawn_with_output(&self) -> io::Result<ManagedOutputProcess> {
+        if self.program.as_os_str().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "process executable path is empty",
+            ));
+        }
+
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(directory) = &self.working_directory {
+            command.current_dir(directory);
+        }
+        if self.clear_environment {
+            command.env_clear();
+        }
+        command.envs(&self.environment);
+
+        let mut child = command.spawn()?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Other, "child stdout pipe was not created")
+        })?;
+        let stderr = child.stderr.take().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Other, "child stderr pipe was not created")
+        })?;
+        let (sender, output) = std::sync::mpsc::sync_channel(128);
+
+        let stdout_sender = sender.clone();
+        thread::Builder::new()
+            .name("ksz-child-stdout".into())
+            .spawn(move || {
+                use std::io::Read;
+                let mut reader = stdout;
+                let mut buffer = [0u8; 4096];
+                loop {
+                    match reader.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(length) => {
+                            if stdout_sender
+                                .send(ProcessOutputChunk {
+                                    stream: ProcessOutputStream::Stdout,
+                                    bytes: buffer[..length].to_vec(),
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })?;
+
+        thread::Builder::new()
+            .name("ksz-child-stderr".into())
+            .spawn(move || {
+                use std::io::Read;
+                let mut reader = stderr;
+                let mut buffer = [0u8; 4096];
+                loop {
+                    match reader.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(length) => {
+                            if sender
+                                .send(ProcessOutputChunk {
+                                    stream: ProcessOutputStream::Stderr,
+                                    bytes: buffer[..length].to_vec(),
+                                })
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })?;
+
+        Ok(ManagedOutputProcess { child, output })
+    }
+}
+
+impl ManagedOutputProcess {
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Return the next available output chunk without blocking.
+    pub fn try_recv_output(&self) -> Result<ProcessOutputChunk, std::sync::mpsc::TryRecvError> {
+        self.output.try_recv()
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    pub fn terminate(&mut self, grace_period: Duration) -> io::Result<ExitStatus> {
+        let deadline = Instant::now() + grace_period;
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        self.child.kill()?;
+        self.child.wait()
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn captured_process_output_preserves_stdout_and_stderr() {
+        let spec = ProcessSpec::new("/bin/sh").args([
+            "-c",
+            "printf 'out-line'; printf 'err-line' >&2",
+        ]);
+        let mut process = spec.spawn_with_output().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+
+        loop {
+            while let Ok(chunk) = process.try_recv_output() {
+                match chunk.stream {
+                    ProcessOutputStream::Stdout => stdout.extend(chunk.bytes),
+                    ProcessOutputStream::Stderr => stderr.extend(chunk.bytes),
+                }
+            }
+            if process.try_wait().unwrap().is_some() && Instant::now() >= deadline - Duration::from_secs(2) {
+                // Drain once more after process exit; reader threads may still be
+                // forwarding the final buffered bytes.
+                while let Ok(chunk) = process.try_recv_output() {
+                    match chunk.stream {
+                        ProcessOutputStream::Stdout => stdout.extend(chunk.bytes),
+                        ProcessOutputStream::Stderr => stderr.extend(chunk.bytes),
+                    }
+                }
+                break;
+            }
+            assert!(Instant::now() < deadline, "child process did not exit");
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(stdout, b"out-line");
+        assert_eq!(stderr, b"err-line");
+    }
+}
