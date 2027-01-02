@@ -374,12 +374,14 @@ impl ProcessSpec {
         command.envs(&self.environment);
 
         let mut child = command.spawn()?;
-        let stdout = child.stdout.take().ok_or_else(|| {
-            io::Error::other("child stdout pipe was not created")
-        })?;
-        let stderr = child.stderr.take().ok_or_else(|| {
-            io::Error::other("child stderr pipe was not created")
-        })?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("child stdout pipe was not created"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| io::Error::other("child stderr pipe was not created"))?;
         let (sender, output) = std::sync::mpsc::sync_channel(128);
 
         let stdout_sender = sender.clone();
