@@ -220,106 +220,6 @@ impl ManagedProcess {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn process_spec_keeps_arguments_separate() {
-        let spec = ProcessSpec::new("mihomo.exe")
-            .arg("-f")
-            .arg("profiles/user config.yaml")
-            .environment("KSZ_MODE", "vpn-only");
-
-        assert_eq!(spec.args.len(), 2);
-        assert_eq!(spec.args[0], OsString::from("-f"));
-        assert_eq!(spec.args[1], OsString::from("profiles/user config.yaml"));
-        assert_eq!(
-            spec.environment.get(&OsString::from("KSZ_MODE")),
-            Some(&OsString::from("vpn-only"))
-        );
-    }
-
-    #[test]
-    fn process_identity_rejects_reused_pid_with_new_creation_time() {
-        let original = ProcessIdentity {
-            pid: 900,
-            creation_time_100ns: 1000,
-            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
-        };
-        let reused_pid = ProcessIdentity {
-            pid: 900,
-            creation_time_100ns: 2000,
-            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
-        };
-        assert!(!original.identifies_same_instance(&reused_pid));
-    }
-
-    #[test]
-    fn process_identity_rejects_same_pid_and_time_with_different_image() {
-        let original = ProcessIdentity {
-            pid: 901,
-            creation_time_100ns: 1000,
-            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
-        };
-        let replaced_image = ProcessIdentity {
-            pid: 901,
-            creation_time_100ns: 1000,
-            executable: PathBuf::from("C:/Flowseal/winws2.exe"),
-        };
-        assert!(!original.identifies_same_instance(&replaced_image));
-    }
-
-    #[test]
-    fn process_identity_accepts_exact_instance_match() {
-        let identity = ProcessIdentity {
-            pid: 902,
-            creation_time_100ns: 1234,
-            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
-        };
-        assert!(identity.identifies_same_instance(&identity.clone()));
-    }
-
-    #[test]
-    fn stop_permission_never_allows_foreign_processes() {
-        let foreign = ProcessRecord {
-            pid: 42,
-            executable: PathBuf::from("C:/tools/winws2.exe"),
-            ownership: ProcessOwnership::Foreign,
-        };
-        assert!(!foreign.may_stop(StopPermission::OwnedOnly));
-        assert!(!foreign.may_stop(StopPermission::ExplicitlyAllowVerifiedAttached));
-    }
-
-    #[test]
-    fn attached_process_requires_explicit_stop_permission() {
-        let attached = ProcessRecord {
-            pid: 43,
-            executable: PathBuf::from("C:/tools/mihomo.exe"),
-            ownership: ProcessOwnership::AttachedVerified,
-        };
-        assert!(!attached.may_stop(StopPermission::OwnedOnly));
-        assert!(attached.may_stop(StopPermission::ExplicitlyAllowVerifiedAttached));
-    }
-
-    #[test]
-    fn owned_process_can_be_stopped_by_default_policy() {
-        let owned = ProcessRecord {
-            pid: 44,
-            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
-            ownership: ProcessOwnership::Owned,
-        };
-        assert!(owned.may_stop(StopPermission::OwnedOnly));
-    }
-
-    #[test]
-    fn empty_executable_is_rejected() {
-        let spec = ProcessSpec::new(PathBuf::new());
-        let error = spec.spawn().unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-    }
-}
-
 /// Which redirected stream produced a child-process output chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessOutputStream {
@@ -508,5 +408,105 @@ mod output_tests {
             );
             thread::sleep(Duration::from_millis(5));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_spec_keeps_arguments_separate() {
+        let spec = ProcessSpec::new("mihomo.exe")
+            .arg("-f")
+            .arg("profiles/user config.yaml")
+            .environment("KSZ_MODE", "vpn-only");
+
+        assert_eq!(spec.args.len(), 2);
+        assert_eq!(spec.args[0], OsString::from("-f"));
+        assert_eq!(spec.args[1], OsString::from("profiles/user config.yaml"));
+        assert_eq!(
+            spec.environment.get(&OsString::from("KSZ_MODE")),
+            Some(&OsString::from("vpn-only"))
+        );
+    }
+
+    #[test]
+    fn process_identity_rejects_reused_pid_with_new_creation_time() {
+        let original = ProcessIdentity {
+            pid: 900,
+            creation_time_100ns: 1000,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+        };
+        let reused_pid = ProcessIdentity {
+            pid: 900,
+            creation_time_100ns: 2000,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+        };
+        assert!(!original.identifies_same_instance(&reused_pid));
+    }
+
+    #[test]
+    fn process_identity_rejects_same_pid_and_time_with_different_image() {
+        let original = ProcessIdentity {
+            pid: 901,
+            creation_time_100ns: 1000,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+        };
+        let replaced_image = ProcessIdentity {
+            pid: 901,
+            creation_time_100ns: 1000,
+            executable: PathBuf::from("C:/Flowseal/winws2.exe"),
+        };
+        assert!(!original.identifies_same_instance(&replaced_image));
+    }
+
+    #[test]
+    fn process_identity_accepts_exact_instance_match() {
+        let identity = ProcessIdentity {
+            pid: 902,
+            creation_time_100ns: 1234,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+        };
+        assert!(identity.identifies_same_instance(&identity.clone()));
+    }
+
+    #[test]
+    fn stop_permission_never_allows_foreign_processes() {
+        let foreign = ProcessRecord {
+            pid: 42,
+            executable: PathBuf::from("C:/tools/winws2.exe"),
+            ownership: ProcessOwnership::Foreign,
+        };
+        assert!(!foreign.may_stop(StopPermission::OwnedOnly));
+        assert!(!foreign.may_stop(StopPermission::ExplicitlyAllowVerifiedAttached));
+    }
+
+    #[test]
+    fn attached_process_requires_explicit_stop_permission() {
+        let attached = ProcessRecord {
+            pid: 43,
+            executable: PathBuf::from("C:/tools/mihomo.exe"),
+            ownership: ProcessOwnership::AttachedVerified,
+        };
+        assert!(!attached.may_stop(StopPermission::OwnedOnly));
+        assert!(attached.may_stop(StopPermission::ExplicitlyAllowVerifiedAttached));
+    }
+
+    #[test]
+    fn owned_process_can_be_stopped_by_default_policy() {
+        let owned = ProcessRecord {
+            pid: 44,
+            executable: PathBuf::from("C:/KSZ/mihomo.exe"),
+            ownership: ProcessOwnership::Owned,
+        };
+        assert!(owned.may_stop(StopPermission::OwnedOnly));
+    }
+
+    #[test]
+    fn empty_executable_is_rejected() {
+        let spec = ProcessSpec::new(PathBuf::new());
+        let error = spec.spawn().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 }
