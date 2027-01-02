@@ -32,6 +32,9 @@ mod windows_app {
     const BM_SETCHECK: u32 = 0x00F1;
     const BST_CHECKED: usize = 1;
     const WS_TABSTOP: u32 = 0x0001_0000;
+    const CBS_DROPDOWNLIST: u32 = 0x0003;
+    const CB_ADDSTRING: u32 = 0x0143;
+    const CB_GETCURSEL: u32 = 0x0147;
     const FW_NORMAL: i32 = 400;
     const FW_SEMIBOLD: i32 = 600;
     const FW_BOLD: i32 = 700;
@@ -62,6 +65,9 @@ mod windows_app {
     static mut DIAGNOSTICS_OPEN_BUTTON: Handle = null_mut();
     static mut LOG_DIR_PTR: *const u16 = null();
     static mut FLOWSEAL_CONSOLE_CHECKBOX: Handle = null_mut();
+    static mut FLOWSEAL_SCRIPT_COMBO: Handle = null_mut();
+    static mut FLOWSEAL_VALIDATE_BUTTON: Handle = null_mut();
+    static mut FLOWSEAL_SCRIPT_CHOICES: Vec<(ksz_platform::FlowsealInstallation, ksz_platform::FlowsealBatchScript)> = Vec::new();
     static FLOWSEAL_CONSOLE_PREF_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 
     #[repr(C)]
@@ -182,6 +188,7 @@ mod windows_app {
                     304 => show_page(4),
                     400 => open_log_folder(),
                     500 => save_flowseal_console_preference(),
+                    501 => validate_selected_flowseal_script(),
                     _ => {}
                 }
                 0
@@ -210,6 +217,12 @@ mod windows_app {
         }
         if !FLOWSEAL_CONSOLE_CHECKBOX.is_null() {
             ShowWindow(FLOWSEAL_CONSOLE_CHECKBOX, if page == 4 { SW_SHOW } else { SW_HIDE });
+        }
+        if !FLOWSEAL_SCRIPT_COMBO.is_null() {
+            ShowWindow(FLOWSEAL_SCRIPT_COMBO, if page == 1 { SW_SHOW } else { SW_HIDE });
+        }
+        if !FLOWSEAL_VALIDATE_BUTTON.is_null() {
+            ShowWindow(FLOWSEAL_VALIDATE_BUTTON, if page == 1 { SW_SHOW } else { SW_HIDE });
         }
         logging::debug("ui", &format!("navigation page={page}"));
     }
@@ -256,6 +269,23 @@ mod windows_app {
         match std::fs::write(path, value) {
             Ok(()) => logging::info("flowseal", &format!("BAT console preference saved: {value}")),
             Err(error) => logging::error("flowseal", &format!("cannot save BAT console preference: {error}")),
+        }
+    }
+
+    unsafe fn validate_selected_flowseal_script() {
+        if FLOWSEAL_SCRIPT_COMBO.is_null() {
+            logging::error("flowseal", "script selector is unavailable");
+            return;
+        }
+        let selected = SendMessageW(FLOWSEAL_SCRIPT_COMBO, CB_GETCURSEL, 0, 0);
+        if selected < 0 || selected as usize >= FLOWSEAL_SCRIPT_CHOICES.len() {
+            logging::error("flowseal", "no BAT scenario selected");
+            return;
+        }
+        let (installation, script) = &FLOWSEAL_SCRIPT_CHOICES[selected as usize];
+        match ksz_platform::FlowsealProbe::resolve_batch_script(installation, script) {
+            Ok(path) => logging::info("flowseal", &format!("selected BAT validated; root={} script={}", installation.root.display(), path.display())),
+            Err(error) => logging::error("flowseal", &format!("selected BAT validation failed; script={}: {error}", script.relative_path.display())),
         }
     }
 
@@ -389,20 +419,17 @@ mod windows_app {
             }
             flowseal_roots.sort();
             flowseal_roots.dedup();
-            let flowseal_status = match ksz_platform::FlowsealProbe::discover(flowseal_roots) {
-                Ok(installations) if installations.is_empty() => {
-                    "Flowseal не найден в стандартных папках. BAT-файлы не запускались.".to_string()
-                }
+            let flowseal_installations = ksz_platform::FlowsealProbe::discover(flowseal_roots);
+            let flowseal_status = match flowseal_installations {
+                Ok(installations) if installations.is_empty() => "Flowseal не найден в стандартных папках. BAT-файлы не запускались.".to_string(),
                 Ok(installations) => {
                     let mut lines = vec![format!("Найдено установок Flowseal: {}", installations.len())];
                     for installation in installations.iter().take(3) {
                         lines.push(format!("Папка: {}", installation.root.display()));
                         lines.push(format!("BAT-сценариев: {}", installation.batch_scripts.len()));
-                        for script in installation.batch_scripts.iter().take(8) {
+                        for script in installation.batch_scripts.iter().take(5) {
                             lines.push(format!("  • {}", script.relative_path.display()));
-                        }
-                        if installation.batch_scripts.len() > 8 {
-                            lines.push("  … список сокращён".to_string());
+                            FLOWSEAL_SCRIPT_CHOICES.push((installation.clone(), script.clone()));
                         }
                     }
                     lines.join("\n")
@@ -413,8 +440,20 @@ mod windows_app {
                 }
             };
             add_text(instance, PAGE_PROFILES, 135, "ОБНАРУЖЕНИЕ FLOWSEAL · ТОЛЬКО ЧТЕНИЕ", 20, 350, 600, 28, FONT_SMALL, false);
-            add_text(instance, PAGE_PROFILES, 136, &flowseal_status, 20, 390, 760, 145, FONT_BODY, false);
-            logging::info("flowseal", "completed read-only discovery of standard installation locations");
+            add_text(instance, PAGE_PROFILES, 136, &flowseal_status, 20, 390, 760, 125, FONT_BODY, false);
+            FLOWSEAL_SCRIPT_COMBO = CreateWindowExW(0, wide("COMBOBOX").as_ptr(), wide("").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, 20, 520, 500, 220, PAGE_PROFILES, 510usize as Handle, instance, null_mut());
+            if !FLOWSEAL_SCRIPT_COMBO.is_null() {
+                SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x0030, FONT_BODY as usize, 1);
+                for (installation, script) in &FLOWSEAL_SCRIPT_CHOICES {
+                    let label = format!("{} — {}", installation.root.display(), script.relative_path.display());
+                    let label_wide = wide(&label);
+                    SendMessageW(FLOWSEAL_SCRIPT_COMBO, CB_ADDSTRING, 0, label_wide.as_ptr() as isize);
+                }
+                if !FLOWSEAL_SCRIPT_CHOICES.is_empty() { SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x014E, 0, 0); }
+            }
+            FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить выбранный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
+            if !FLOWSEAL_VALIDATE_BUTTON.is_null() { SendMessageW(FLOWSEAL_VALIDATE_BUTTON, 0x0030, FONT_BODY as usize, 1); }
+            logging::info("flowseal", &format!("read-only discovery complete; selectable BAT scripts={}", FLOWSEAL_SCRIPT_CHOICES.len()));
 
             // Subscriptions page.
             add_text(instance, PAGE_SUBSCRIPTIONS, 140, "ПОДПИСКИ И ИМПОРТ", 20, 18, 600, 34, FONT_HEADING, false);
