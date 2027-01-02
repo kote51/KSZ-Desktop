@@ -11,6 +11,7 @@ mod windows_app {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
     use std::sync::{Mutex, OnceLock};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     type Handle = *mut c_void;
     type WParam = usize;
@@ -93,6 +94,9 @@ mod windows_app {
     static mut DIAGNOSTICS_OPEN_BUTTON: Handle = null_mut();
     static mut LOG_DIR_PTR: *const u16 = null();
     static mut FLOWSEAL_CONSOLE_CHECKBOX: Handle = null_mut();
+    static mut RESOURCE_SAVER_CHECKBOX: Handle = null_mut();
+    static RESOURCE_SAVER_ENABLED: AtomicBool = AtomicBool::new(false);
+    static RESOURCE_SAVER_PREF_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
     static mut FLOWSEAL_SCRIPT_COMBO: Handle = null_mut();
     static mut FLOWSEAL_VALIDATE_BUTTON: Handle = null_mut();
     static mut FLOWSEAL_LAUNCH_BUTTON: Handle = null_mut();
@@ -328,6 +332,7 @@ mod windows_app {
                     304 => show_page(4),
                     400 => open_log_folder(),
                     500 => save_flowseal_console_preference(),
+                    505 => save_resource_saver_preference(),
                     501 => validate_selected_flowseal_script(),
                     502 => launch_selected_flowseal_script(),
                     503 => launch_flowseal_service_menu(),
@@ -382,7 +387,12 @@ mod windows_app {
         let cache = ENGINE_PROCESS_SNAPSHOT.get_or_init(|| Mutex::new(None));
         let mut cache = cache.lock().map_err(|_| "process status cache is unavailable".to_string())?;
         if let Some((checked_at, result)) = cache.as_ref() {
-            if checked_at.elapsed() < std::time::Duration::from_secs(2) {
+            let cache_ttl = if RESOURCE_SAVER_ENABLED.load(Ordering::Relaxed) {
+                std::time::Duration::from_secs(5)
+            } else {
+                std::time::Duration::from_secs(2)
+            };
+            if checked_at.elapsed() < cache_ttl {
                 return result.clone();
             }
         }
@@ -408,14 +418,17 @@ mod windows_app {
     unsafe fn update_live_telemetry() {
         // Avoid polling and repainting hidden dashboard widgets on other pages.
         if CURRENT_PAGE != 0 { return; }
-        ANIMATION_FRAME = ANIMATION_FRAME.wrapping_add(1);
+        let resource_saver = RESOURCE_SAVER_ENABLED.load(Ordering::Relaxed);
+        if !resource_saver {
+            ANIMATION_FRAME = ANIMATION_FRAME.wrapping_add(1);
+        }
         match cached_engine_process_snapshot() {
             Ok(found) => {
                 set_engine_status_label(FLOWSEAL_STATUS_LABEL, "FLOWSEAL", found[0], false);
                 set_engine_status_label(DPI_STATUS_LABEL, "DPI", found[1], false);
                 set_engine_status_label(MIHOMO_STATUS_LABEL, "MIHOMO VPN", found[2], false);
                 if !ENGINE_STATUS_LABEL.is_null() {
-                    let pulse = if ANIMATION_FRAME % 2 == 0 { "●" } else { "◉" };
+                    let pulse = if resource_saver || ANIMATION_FRAME % 2 == 0 { "●" } else { "◉" };
                     let status = wide(&format!("{pulse}  ПРОЦЕССЫ ПРОВЕРЕНЫ · АКТИВНОСТЬ ТУННЕЛЯ НЕ ПОДТВЕРЖДЕНА"));
                     SetWindowTextW(ENGINE_STATUS_LABEL, status.as_ptr());
                     InvalidateRect(ENGINE_STATUS_LABEL, null(), 1);
@@ -551,6 +564,35 @@ mod windows_app {
             260, 155, 820, 620, parent, id as usize as Handle,
             instance, null_mut(),
         )
+    }
+
+    unsafe fn save_resource_saver_preference() {
+        if RESOURCE_SAVER_CHECKBOX.is_null() {
+            return;
+        }
+        let enabled = SendMessageW(RESOURCE_SAVER_CHECKBOX, BM_GETCHECK, 0, 0) as usize
+            == BST_CHECKED;
+        RESOURCE_SAVER_ENABLED.store(enabled, Ordering::Relaxed);
+        let Some(path) = RESOURCE_SAVER_PREF_PATH.get() else {
+            logging::error("settings", "resource saver preference path is unavailable");
+            return;
+        };
+        match std::fs::write(path, if enabled { "enabled" } else { "disabled" }) {
+            Ok(()) => logging::info("settings", &format!("resource saver {}", if enabled { "enabled" } else { "disabled" })),
+            Err(error) => logging::error("settings", &format!("cannot save resource saver preference: {error}")),
+        }
+        let poll_ms = if enabled { 1000 } else { 250 };
+        let telemetry_ms = if enabled { 3000 } else { 1000 };
+        if !MAIN_WINDOW.is_null() {
+            KillTimer(MAIN_WINDOW, FLOWSEAL_POLL_TIMER);
+            KillTimer(MAIN_WINDOW, TELEMETRY_TIMER);
+            if SetTimer(MAIN_WINDOW, FLOWSEAL_POLL_TIMER, poll_ms, None) == 0 {
+                logging::error("settings", "failed to update Flowseal polling timer");
+            }
+            if SetTimer(MAIN_WINDOW, TELEMETRY_TIMER, telemetry_ms, None) == 0 {
+                logging::error("settings", "failed to update telemetry timer");
+            }
+        }
     }
 
     unsafe fn save_flowseal_console_preference() {
@@ -1332,6 +1374,32 @@ mod windows_app {
             add_text(instance, PAGE_SETTINGS, 166, "СЕТЕВАЯ БЕЗОПАСНОСТЬ", 20, 390, 400, 28, FONT_SMALL, false);
             add_text(instance, PAGE_SETTINGS, 167, "Эта сборка не запускает движки и не меняет маршруты, DNS, прокси или службы Windows.", 20, 430, 740, 50, FONT_BODY, false);
 
+            // Persist the resource-saver preference and reduce polling/animation when enabled.
+            let resource_saver_path = log_dir.join("resource-saver.txt");
+            let resource_saver_enabled = std::fs::read_to_string(&resource_saver_path)
+                .map(|value| value.trim().eq_ignore_ascii_case("enabled"))
+                .unwrap_or(false);
+            RESOURCE_SAVER_ENABLED.store(resource_saver_enabled, Ordering::Relaxed);
+            add_text(instance, PAGE_SETTINGS, 169, "ЭКОНОМИЯ РЕСУРСОВ", 20, 350, 400, 26, FONT_SMALL, false);
+            let resource_saver_text = wide("Снизить частоту фоновых проверок и отключить анимацию");
+            RESOURCE_SAVER_CHECKBOX = CreateWindowExW(
+                0, wide("BUTTON").as_ptr(), resource_saver_text.as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX | BS_FLAT,
+                20, 375, 740, 30, hwnd, 505usize as Handle, instance, null_mut(),
+            );
+            if !RESOURCE_SAVER_CHECKBOX.is_null() {
+                let empty = wide("");
+                SetWindowTheme(RESOURCE_SAVER_CHECKBOX, empty.as_ptr(), empty.as_ptr());
+                SendMessageW(RESOURCE_SAVER_CHECKBOX, 0x0030, FONT_BODY as usize, 1);
+                SendMessageW(
+                    RESOURCE_SAVER_CHECKBOX,
+                    BM_SETCHECK,
+                    if resource_saver_enabled { BST_CHECKED } else { 0 },
+                    0,
+                );
+            }
+            let _ = RESOURCE_SAVER_PREF_PATH.set(resource_saver_path);
+
             // Persist the preferred BAT console mode. Execution remains disabled
             // until the supervised runner is implemented.
             add_text(instance, PAGE_SETTINGS, 168, "FLOWSEAL · РЕЖИМ ДОПОЛНИТЕЛЬНЫХ BAT", 20, 465, 500, 28, FONT_SMALL, false);
@@ -1362,8 +1430,9 @@ mod windows_app {
             let log_dir_wide = wide(log_dir.to_string_lossy().as_ref()).into_boxed_slice();
             LOG_DIR_PTR = Box::into_raw(log_dir_wide) as *const u16;
 
-            SetTimer(hwnd, FLOWSEAL_POLL_TIMER, 250, None);
-            SetTimer(hwnd, TELEMETRY_TIMER, 1000, None);
+            let resource_saver = RESOURCE_SAVER_ENABLED.load(Ordering::Relaxed);
+            SetTimer(hwnd, FLOWSEAL_POLL_TIMER, if resource_saver { 1000 } else { 250 }, None);
+            SetTimer(hwnd, TELEMETRY_TIMER, if resource_saver { 3000 } else { 1000 }, None);
             update_live_telemetry();
             show_page(0);
             ShowWindow(hwnd, SW_SHOW);
