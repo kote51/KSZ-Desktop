@@ -320,7 +320,6 @@ mod tests {
     }
 }
 
-
 /// Which redirected stream produced a child-process output chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessOutputStream {
@@ -473,10 +472,8 @@ mod output_tests {
     #[cfg(unix)]
     #[test]
     fn captured_process_output_preserves_stdout_and_stderr() {
-        let spec = ProcessSpec::new("/bin/sh").args([
-            "-c",
-            "printf 'out-line'; printf 'err-line' >&2",
-        ]);
+        let spec =
+            ProcessSpec::new("/bin/sh").args(["-c", "printf 'out-line'; printf 'err-line' >&2"]);
         let mut process = spec.spawn_with_output().unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut stdout = Vec::new();
@@ -502,7 +499,10 @@ mod output_tests {
             if !exited {
                 exited = process.try_wait().unwrap().is_some();
             }
-            assert!(Instant::now() < deadline, "child process/output readers did not finish");
+            assert!(
+                Instant::now() < deadline,
+                "child process/output readers did not finish"
+            );
             thread::sleep(Duration::from_millis(5));
         }
 
