@@ -350,7 +350,7 @@ mod windows_app {
         // rather than allowing a discovered BAT path to alter the command being run.
         let path_text = path.to_string_lossy();
         if path_text.chars().any(|character| {
-            matches!(character, '%' | '!' | '^' | '&' | '|' | '<' | '>' | '"' | '\\r' | '\\n')
+            matches!(character, '%' | '!' | '^' | '&' | '|' | '<' | '>' | '"' | '\r' | '\n')
         }) {
             logging::error("flowseal", "launch rejected: BAT path contains cmd.exe metacharacters");
             return;
