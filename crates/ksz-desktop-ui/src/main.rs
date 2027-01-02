@@ -346,7 +346,18 @@ mod windows_app {
             logging::error("flowseal", "cannot locate Windows command processor");
             return;
         };
-        let command_line = format!("\"{}\"", path.display());
+        // cmd.exe expands several characters even inside quoted paths. Reject them
+        // rather than allowing a discovered BAT path to alter the command being run.
+        let path_text = path.to_string_lossy();
+        if path_text.chars().any(|character| {
+            matches!(character, '%' | '!' | '^' | '&' | '|' | '<' | '>' | '"' | '\\r' | '\\n')
+        }) {
+            logging::error("flowseal", "launch rejected: BAT path contains cmd.exe metacharacters");
+            return;
+        }
+        // /S /C requires the doubled outer quotes so paths containing spaces remain
+        // a single executable path after cmd.exe applies its quote-stripping rules.
+        let command_line = format!("\"\"{}\"\"", path_text);
         let spec = ProcessSpec::new(command_processor)
             .args(["/D", "/S", "/C"])
             .arg(command_line)
