@@ -75,6 +75,10 @@ pub struct WindowsJob {
     handle: Handle,
 }
 
+// Windows kernel handles are process-wide resources and may be closed from any
+// thread. Ownership remains unique inside this wrapper.
+unsafe impl Send for WindowsJob {}
+
 impl WindowsJob {
     /// Create a kill-on-close job and assign the retained KSZ child handle.
     pub fn assign(process: &ManagedProcess) -> io::Result<Self> {
