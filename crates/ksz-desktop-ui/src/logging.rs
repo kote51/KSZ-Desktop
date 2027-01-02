@@ -50,6 +50,7 @@ pub fn is_sensitive_output(line: &str) -> bool {
         "authorization:",
         "authorization=",
         "bearer ",
+        "access_token=",
         "access_key=",
         "access-key=",
         "api_key=",
