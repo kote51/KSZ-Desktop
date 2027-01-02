@@ -828,6 +828,8 @@ mod windows_app {
                         if choices_count > 0 {
                             SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x014E, preferred_index, 0);
                         }
+                    }
+                }
             }
             FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить дополнительный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
             if !FLOWSEAL_VALIDATE_BUTTON.is_null() { SendMessageW(FLOWSEAL_VALIDATE_BUTTON, 0x0030, FONT_BODY as usize, 1); }
