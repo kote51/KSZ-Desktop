@@ -333,9 +333,9 @@ fn validate_name(name: &str) -> io::Result<()> {
     let trimmed = name.trim();
     if trimmed.is_empty()
         || trimmed.len() > 120
-        || trimmed.chars().any(|character| {
-            character.is_control() || matches!(character, '/' | '\\')
-        })
+        || trimmed
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '/' | '\\'))
     {
         return Err(invalid(
             "profile name must be 1-120 bytes and contain no path separators or control characters",
@@ -431,6 +431,7 @@ mod tests {
             Self(path)
         }
     }
+
     impl Drop for Temp {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
@@ -442,7 +443,10 @@ mod tests {
         let temp = Temp::new();
         let store = ProfileStore::open(&temp.0).unwrap();
         let first = store.import("Home", b"mixed-port: 7890\n").unwrap();
-        assert_eq!(store.read_config(&first.id).unwrap(), b"mixed-port: 7890\n");
+        assert_eq!(
+            store.read_config(&first.id).unwrap(),
+            b"mixed-port: 7890\n"
+        );
         assert_eq!(store.list().unwrap().len(), 1);
         let renamed = store.rename(&first.id, "Primary").unwrap();
         assert_eq!(renamed.name, "Primary");
