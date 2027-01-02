@@ -28,10 +28,14 @@ mod windows_app {
     const WM_TIMER: u32 = 0x0113;
     const FLOWSEAL_POLL_TIMER: usize = 1;
     const WM_CTLCOLORSTATIC: u32 = 0x0138;
+    const WM_CTLCOLORBTN: u32 = 0x0135;
+    const WM_CTLCOLOREDIT: u32 = 0x0133;
+    const WM_CTLCOLORLISTBOX: u32 = 0x0134;
     const SW_SHOW: i32 = 5;
     const SW_HIDE: i32 = 0;
     const BS_PUSHBUTTON: u32 = 0x0000;
     const BS_AUTOCHECKBOX: u32 = 0x0003;
+    const BS_FLAT: u32 = 0x8000;
     const BM_GETCHECK: u32 = 0x00F0;
     const BM_SETCHECK: u32 = 0x00F1;
     const BST_CHECKED: usize = 1;
@@ -68,6 +72,7 @@ mod windows_app {
     static mut FONT_HEADING: Handle = null_mut();
     static mut FONT_BODY: Handle = null_mut();
     static mut FONT_SMALL: Handle = null_mut();
+    static mut CURRENT_PAGE: usize = 0;
     static mut PAGE_OVERVIEW: Handle = null_mut();
     static mut PAGE_PROFILES: Handle = null_mut();
     static mut PAGE_SUBSCRIPTIONS: Handle = null_mut();
@@ -158,6 +163,11 @@ mod windows_app {
         fn CreateSolidBrush(color: u32) -> Handle;
     }
 
+    #[link(name = "uxtheme")]
+    unsafe extern "system" {
+        fn SetWindowTheme(hwnd: Handle, app_name: *const u16, id_list: *const u16) -> i32;
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetModuleHandleW(module_name: *const u16) -> Handle;
@@ -203,6 +213,34 @@ mod windows_app {
         }
     }
 
+    unsafe fn apply_control_colors(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> Option<LResult> {
+        let id = GetDlgCtrlID(l_param as Handle);
+        match message {
+            WM_CTLCOLORBTN => {
+                let (foreground, background, brush) = if (300..=304).contains(&id) {
+                    if (id - 300) as usize == CURRENT_PAGE {
+                        (COLOR_ACCENT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT)
+                    } else {
+                        (COLOR_MUTED, COLOR_SIDEBAR, BRUSH_SIDEBAR)
+                    }
+                } else if matches!(id, 502 | 503) {
+                    (COLOR_ACCENT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT)
+                } else {
+                    (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT)
+                };
+                SetTextColor(w_param as Handle, foreground);
+                SetBkColor(w_param as Handle, background);
+                Some(brush as LResult)
+            }
+            WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+                SetTextColor(w_param as Handle, COLOR_TEXT);
+                SetBkColor(w_param as Handle, COLOR_PANEL_ALT);
+                Some(BRUSH_PANEL_ALT as LResult)
+            }
+            _ => { let _ = hwnd; None }
+        }
+    }
+
     unsafe extern "system" fn page_window_proc(
         hwnd: Handle, message: u32, w_param: WParam, l_param: LParam,
     ) -> LResult {
@@ -213,6 +251,9 @@ mod windows_app {
                 SetTextColor(w_param as Handle, foreground);
                 SetBkColor(w_param as Handle, background);
                 brush as LResult
+            }
+            WM_CTLCOLORBTN | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+                apply_control_colors(hwnd, message, w_param, l_param).unwrap_or(0)
             }
             // Child controls notify their immediate parent (this page host),
             // not the top-level window. Forward commands to the main handler.
@@ -238,6 +279,9 @@ mod windows_app {
                 SetTextColor(w_param as Handle, foreground);
                 SetBkColor(w_param as Handle, background);
                 brush as LResult
+            }
+            WM_CTLCOLORBTN | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+                apply_control_colors(hwnd, message, w_param, l_param).unwrap_or(0)
             }
             WM_COMMAND => {
                 match (w_param & 0xffff) as i32 {
@@ -271,6 +315,7 @@ mod windows_app {
     }
 
     unsafe fn show_page(page: usize) {
+        CURRENT_PAGE = page;
         let pages = [
             PAGE_OVERVIEW, PAGE_PROFILES, PAGE_SUBSCRIPTIONS,
             PAGE_DIAGNOSTICS, PAGE_SETTINGS,
@@ -310,11 +355,13 @@ mod windows_app {
         let text = wide(value);
         let control = CreateWindowExW(
             0, class.as_ptr(), text.as_ptr(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_FLAT,
             x, y, width, height, parent, id as usize as Handle, instance, null_mut(),
         );
-        if !control.is_null() && !font.is_null() {
-            SendMessageW(control, 0x0030, font as usize, 1);
+        if !control.is_null() {
+            let empty = wide("");
+            SetWindowTheme(control, empty.as_ptr(), empty.as_ptr());
+            if !font.is_null() { SendMessageW(control, 0x0030, font as usize, 1); }
         }
     }
 
@@ -999,6 +1046,8 @@ mod windows_app {
             let _ = FLOWSEAL_SCRIPT_CHOICES.set(Mutex::new(script_choices));
             FLOWSEAL_SCRIPT_COMBO = CreateWindowExW(0, wide("COMBOBOX").as_ptr(), wide("").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST, 20, 520, 500, 220, PAGE_PROFILES, 510usize as Handle, instance, null_mut());
             if !FLOWSEAL_SCRIPT_COMBO.is_null() {
+                let empty = wide("");
+                SetWindowTheme(FLOWSEAL_SCRIPT_COMBO, empty.as_ptr(), empty.as_ptr());
                 SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x0030, FONT_BODY as usize, 1);
                 if let Some(choices) = FLOWSEAL_SCRIPT_CHOICES.get() {
                     if let Ok(choices) = choices.lock() {
@@ -1086,10 +1135,12 @@ mod windows_app {
             let checkbox_text = wide("Для дополнительных BAT: отдельная консоль (иначе — встроенный вывод KSZ)");
             FLOWSEAL_CONSOLE_CHECKBOX = CreateWindowExW(
                 0, wide("BUTTON").as_ptr(), checkbox_text.as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX | BS_FLAT,
                 20, 503, 740, 34, hwnd, 500usize as Handle, instance, null_mut(),
             );
             if !FLOWSEAL_CONSOLE_CHECKBOX.is_null() {
+                let empty = wide("");
+                SetWindowTheme(FLOWSEAL_CONSOLE_CHECKBOX, empty.as_ptr(), empty.as_ptr());
                 SendMessageW(FLOWSEAL_CONSOLE_CHECKBOX, 0x0030, FONT_BODY as usize, 1);
                 SendMessageW(
                     FLOWSEAL_CONSOLE_CHECKBOX,
