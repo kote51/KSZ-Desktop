@@ -753,9 +753,15 @@ mod windows_app {
         let embedded = FLOWSEAL_EMBEDDED_PROCESS.get_or_init(|| Mutex::new(None));
         if let Ok(mut state) = embedded.lock() {
             if let Some(process) = state.as_mut() {
-                loop {
+                // Bound work per UI tick: a noisy BAT script must not monopolize
+                // the window thread by continuously refilling the output channel.
+                let mut drained_chunks = 0usize;
+                while drained_chunks < 64 {
                     match process.try_recv_output() {
-                        Ok(chunk) => buffer_flowseal_output(chunk.stream, &chunk.bytes, false),
+                        Ok(chunk) => {
+                            drained_chunks += 1;
+                            buffer_flowseal_output(chunk.stream, &chunk.bytes, false);
+                        }
                         Err(std::sync::mpsc::TryRecvError::Empty) => break,
                         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                             match process.try_wait() {
