@@ -796,7 +796,7 @@ mod windows_app {
                     "Не удалось проверить стандартные папки Flowseal. Подробности — в ksz.log.".to_string()
                 }
             };
-            add_text(instance, PAGE_PROFILES, 135, "ОБНАРУЖЕНИЕ FLOWSEAL · ТОЛЬКО ЧТЕНИЕ", 20, 350, 600, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_PROFILES, 135, "FLOWSEAL · ОСНОВНОЕ УПРАВЛЕНИЕ — service.bat", 20, 350, 600, 28, FONT_SMALL, false);
             add_text(instance, PAGE_PROFILES, 136, &flowseal_status, 20, 390, 760, 125, FONT_BODY, false);
             let choices_count = script_choices.len();
             let service_available = service_menu_target.is_some();
@@ -807,19 +807,32 @@ mod windows_app {
                 SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x0030, FONT_BODY as usize, 1);
                 if let Some(choices) = FLOWSEAL_SCRIPT_CHOICES.get() {
                     if let Ok(choices) = choices.lock() {
+                        let mut preferred_index = 0usize;
+                        let mut current_index = 0usize;
+                        let mut service_script_index = None;
                         for (installation, script) in choices.iter() {
-                    let label = format!("{} — {}", installation.root.display(), script.relative_path.display());
-                    let label_wide = wide(&label);
-                    SendMessageW(FLOWSEAL_SCRIPT_COMBO, CB_ADDSTRING, 0, label_wide.as_ptr() as isize);
+                            if script.relative_path.file_name().and_then(|name| name.to_str())
+                                .is_some_and(|name| name.eq_ignore_ascii_case("service.bat"))
+                                && service_script_index.is_none()
+                            {
+                                service_script_index = Some(current_index);
+                            }
+                            let label = format!("{} — {}", installation.root.display(), script.relative_path.display());
+                            let label_wide = wide(&label);
+                            SendMessageW(FLOWSEAL_SCRIPT_COMBO, CB_ADDSTRING, 0, label_wide.as_ptr() as isize);
+                            current_index += 1;
                         }
-                    }
-                }
-                if choices_count > 0 { SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x014E, 0, 0); }
+                        if let Some(index) = service_script_index {
+                            preferred_index = index;
+                        }
+                        if choices_count > 0 {
+                            SendMessageW(FLOWSEAL_SCRIPT_COMBO, 0x014E, preferred_index, 0);
+                        }
             }
-            FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить выбранный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
+            FLOWSEAL_VALIDATE_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Проверить дополнительный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 520, 220, 34, PAGE_PROFILES, 501usize as Handle, instance, null_mut());
             if !FLOWSEAL_VALIDATE_BUTTON.is_null() { SendMessageW(FLOWSEAL_VALIDATE_BUTTON, 0x0030, FONT_BODY as usize, 1); }
             logging::info("flowseal", &format!("read-only discovery complete; selectable BAT scripts={choices_count}"));
-            FLOWSEAL_LAUNCH_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Запустить выбранный BAT").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 565, 220, 38, PAGE_PROFILES, 502usize as Handle, instance, null_mut());
+            FLOWSEAL_LAUNCH_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("Запустить дополнительный BAT-сценарий").as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 540, 565, 220, 38, PAGE_PROFILES, 502usize as Handle, instance, null_mut());
             if !FLOWSEAL_LAUNCH_BUTTON.is_null() { SendMessageW(FLOWSEAL_LAUNCH_BUTTON, 0x0030, FONT_BODY as usize, 1); }
             FLOWSEAL_SERVICE_MENU_BUTTON = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide(if service_available { "Открыть управление Flowseal (service.bat)" } else { "service.bat не найден" }).as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 20, 565, 490, 38, PAGE_PROFILES, 503usize as Handle, instance, null_mut());
             if !FLOWSEAL_SERVICE_MENU_BUTTON.is_null() {
@@ -875,12 +888,12 @@ mod windows_app {
 
             // Persist the preferred BAT console mode. Execution remains disabled
             // until the supervised runner is implemented.
-            add_text(instance, PAGE_SETTINGS, 168, "FLOWSEAL · РЕЖИМ КОНСОЛИ BAT", 20, 465, 500, 28, FONT_SMALL, false);
+            add_text(instance, PAGE_SETTINGS, 168, "FLOWSEAL · РЕЖИМ ДОПОЛНИТЕЛЬНЫХ BAT", 20, 465, 500, 28, FONT_SMALL, false);
             let console_pref_path = log_dir.join("flowseal-console-mode.txt");
             let separate_console = std::fs::read_to_string(&console_pref_path)
                 .map(|value| value.trim().eq_ignore_ascii_case("separate"))
                 .unwrap_or(false);
-            let checkbox_text = wide("Открывать BAT в отдельном окне консоли (иначе — встроенный вывод KSZ)");
+            let checkbox_text = wide("Для дополнительных BAT: отдельная консоль (иначе — встроенный вывод KSZ)");
             FLOWSEAL_CONSOLE_CHECKBOX = CreateWindowExW(
                 0, wide("BUTTON").as_ptr(), checkbox_text.as_ptr(),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
