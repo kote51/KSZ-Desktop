@@ -87,7 +87,7 @@ mod windows_app {
     static FLOWSEAL_EMBEDDED_PROCESS: OnceLock<Mutex<Option<ManagedOutputProcess>>> = OnceLock::new();
     static FLOWSEAL_CONSOLE_PROCESS: OnceLock<Mutex<Option<ManagedProcess>>> = OnceLock::new();
     static FLOWSEAL_SERVICE_MENU_TARGET: OnceLock<Mutex<Option<(std::path::PathBuf, std::path::PathBuf)>>> = OnceLock::new();
-    static FLOWSEAL_PROCESS_JOBS: OnceLock<Mutex<Vec<WindowsJob>>> = OnceLock::new();
+    static FLOWSEAL_PROCESS_JOBS: OnceLock<Mutex<Vec<(u32, WindowsJob)>>> = OnceLock::new();
 
     #[repr(C)]
     struct Point {
@@ -519,7 +519,7 @@ mod windows_app {
                     match process.assign_to_job() {
                         Ok(job) => {
                             match FLOWSEAL_PROCESS_JOBS.get_or_init(|| Mutex::new(Vec::new())).lock() {
-                                Ok(mut jobs) => jobs.push(job),
+                                Ok(mut jobs) => jobs.push((pid, job)),
                                 Err(_) => {
                                     // Dropping this private Job Object kills the assigned process tree.
                                     logging::error("flowseal", "cannot retain process Job Object; aborting launch and closing the Job Object");
@@ -593,6 +593,19 @@ mod windows_app {
                     *state = Some(process);
                 }
                 Err(error) => logging::error("flowseal", &format!("embedded BAT launch failed: {error}")),
+            }
+        }
+    }
+
+    fn release_flowseal_job(pid: u32) {
+        let jobs = FLOWSEAL_PROCESS_JOBS.get_or_init(|| Mutex::new(Vec::new()));
+        if let Ok(mut jobs) = jobs.lock() {
+            if let Some(index) = jobs.iter().position(|(owned_pid, _)| *owned_pid == pid) {
+                // Dropping the private Job Object closes its handle. The process
+                // has exited (or its state became unverifiable), so this also
+                // guarantees any remaining descendants are terminated.
+                jobs.remove(index);
+                logging::debug("flowseal", &format!("released process Job Object; pid={pid}"));
             }
         }
     }
@@ -754,12 +767,16 @@ mod windows_app {
                                 Ok(Some(status)) => {
                                     buffer_flowseal_output(ProcessOutputStream::Stdout, &[], true);
                                     buffer_flowseal_output(ProcessOutputStream::Stderr, &[], true);
-                                    logging::info("flowseal", &format!("embedded BAT process exited; success={} code={:?}", status.success(), status.code()));
+                                    let pid = process.id();
+                                    logging::info("flowseal", &format!("embedded BAT process exited; pid={pid} success={} code={:?}", status.success(), status.code()));
+                                    release_flowseal_job(pid);
                                     *state = None;
                                 }
                                 Ok(None) => {}
                                 Err(error) => {
-                                    logging::error("flowseal", &format!("cannot query embedded BAT process: {error}"));
+                                    let pid = process.id();
+                                    logging::error("flowseal", &format!("cannot query embedded BAT process; pid={pid}: {error}"));
+                                    release_flowseal_job(pid);
                                     *state = None;
                                 }
                             }
@@ -775,12 +792,16 @@ mod windows_app {
             if let Some(process) = state.as_mut() {
                 match process.try_wait() {
                     Ok(Some(status)) => {
-                        logging::info("flowseal", &format!("separate-console BAT process exited; success={} code={:?}", status.success(), status.code()));
+                        let pid = process.id();
+                        logging::info("flowseal", &format!("separate-console BAT process exited; pid={pid} success={} code={:?}", status.success(), status.code()));
+                        release_flowseal_job(pid);
                         *state = None;
                     }
                     Ok(None) => {}
                     Err(error) => {
-                        logging::error("flowseal", &format!("cannot query separate-console BAT process: {error}"));
+                        let pid = process.id();
+                        logging::error("flowseal", &format!("cannot query separate-console BAT process; pid={pid}: {error}"));
+                        release_flowseal_job(pid);
                         *state = None;
                     }
                 }
