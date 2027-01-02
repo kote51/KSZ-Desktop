@@ -482,25 +482,27 @@ mod output_tests {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
 
+        let mut exited = false;
         loop {
-            while let Ok(chunk) = process.try_recv_output() {
-                match chunk.stream {
-                    ProcessOutputStream::Stdout => stdout.extend(chunk.bytes),
-                    ProcessOutputStream::Stderr => stderr.extend(chunk.bytes),
-                }
-            }
-            if process.try_wait().unwrap().is_some() && Instant::now() >= deadline - Duration::from_secs(2) {
-                // Drain once more after process exit; reader threads may still be
-                // forwarding the final buffered bytes.
-                while let Ok(chunk) = process.try_recv_output() {
-                    match chunk.stream {
+            loop {
+                match process.try_recv_output() {
+                    Ok(chunk) => match chunk.stream {
                         ProcessOutputStream::Stdout => stdout.extend(chunk.bytes),
                         ProcessOutputStream::Stderr => stderr.extend(chunk.bytes),
+                    },
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        assert!(exited, "output readers disconnected before child exit");
+                        assert_eq!(stdout, b"out-line");
+                        assert_eq!(stderr, b"err-line");
+                        return;
                     }
                 }
-                break;
             }
-            assert!(Instant::now() < deadline, "child process did not exit");
+            if !exited {
+                exited = process.try_wait().unwrap().is_some();
+            }
+            assert!(Instant::now() < deadline, "child process/output readers did not finish");
             thread::sleep(Duration::from_millis(5));
         }
 
