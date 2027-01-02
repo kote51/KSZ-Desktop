@@ -295,7 +295,6 @@ fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     }
     result
 }
-
 #[cfg(not(windows))]
 fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
     fs::rename(source, destination)
