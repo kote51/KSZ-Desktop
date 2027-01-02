@@ -394,7 +394,7 @@ fn hex_decode(value: &str) -> io::Result<Vec<u8>> {
     }
     value
         .as_bytes()
-        .chunks_exact(2)
+        .chunks(2)
         .map(|pair| {
             let high = (pair[0] as char)
                 .to_digit(16)
