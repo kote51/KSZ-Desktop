@@ -352,6 +352,8 @@ mod windows_app {
     }
 
     unsafe fn update_live_telemetry() {
+        // Avoid polling and repainting hidden dashboard widgets on other pages.
+        if CURRENT_PAGE != 0 { return; }
         ANIMATION_FRAME = ANIMATION_FRAME.wrapping_add(1);
         if !ENGINE_STATUS_LABEL.is_null() {
             let pulse = if ANIMATION_FRAME % 2 == 0 { "●" } else { "◉" };
