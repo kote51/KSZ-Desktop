@@ -375,10 +375,10 @@ impl ProcessSpec {
 
         let mut child = command.spawn()?;
         let stdout = child.stdout.take().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::Other, "child stdout pipe was not created")
+            io::Error::other("child stdout pipe was not created")
         })?;
         let stderr = child.stderr.take().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::Other, "child stderr pipe was not created")
+            io::Error::other("child stderr pipe was not created")
         })?;
         let (sender, output) = std::sync::mpsc::sync_channel(128);
 
@@ -465,11 +465,10 @@ impl ManagedOutputProcess {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod output_tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn captured_process_output_preserves_stdout_and_stderr() {
         let spec =
@@ -479,7 +478,6 @@ mod output_tests {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
 
-        let mut exited = false;
         loop {
             loop {
                 match process.try_recv_output() {
@@ -489,15 +487,18 @@ mod output_tests {
                     },
                     Err(std::sync::mpsc::TryRecvError::Empty) => break,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        assert!(exited, "output readers disconnected before child exit");
+                        while process.try_wait().unwrap().is_none() {
+                            assert!(
+                                Instant::now() < deadline,
+                                "child process did not exit after closing its output streams"
+                            );
+                            thread::sleep(Duration::from_millis(5));
+                        }
                         assert_eq!(stdout, b"out-line");
                         assert_eq!(stderr, b"err-line");
                         return;
                     }
                 }
-            }
-            if !exited {
-                exited = process.try_wait().unwrap().is_some();
             }
             assert!(
                 Instant::now() < deadline,
@@ -505,8 +506,5 @@ mod output_tests {
             );
             thread::sleep(Duration::from_millis(5));
         }
-
-        assert_eq!(stdout, b"out-line");
-        assert_eq!(stderr, b"err-line");
     }
 }
