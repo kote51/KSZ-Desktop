@@ -136,6 +136,7 @@ mod windows_app {
         fn SetTimer(hwnd: Handle, timer_id: usize, interval_ms: u32, callback: Option<unsafe extern "system" fn(Handle, u32, usize, u32)>) -> usize;
         fn KillTimer(hwnd: Handle, timer_id: usize) -> i32;
         fn GetDlgCtrlID(hwnd: Handle) -> i32;
+        fn GetParent(hwnd: Handle) -> Handle;
         fn SendMessageW(hwnd: Handle, message: u32, w_param: WParam, l_param: LParam) -> LResult;
     }
 
