@@ -564,15 +564,30 @@ mod windows_app {
                     let pid = process.id();
                     match process.assign_to_job() {
                         Ok(job) => {
-                            if let Ok(mut jobs) = FLOWSEAL_PROCESS_JOBS.get_or_init(|| Mutex::new(Vec::new())).lock() {
-                                jobs.push(job);
-                            } else {
-                                logging::error("flowseal", "cannot retain process Job Object; direct child will be stopped on app exit");
+                            match FLOWSEAL_PROCESS_JOBS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+                                Ok(mut jobs) => jobs.push(job),
+                                Err(_) => {
+                                    logging::error("flowseal", "cannot retain process Job Object; aborting launch and closing the Job Object");
+                                    drop(job);
+                                    return;
+                                }
                             }
                         }
-                        Err(error) => logging::error("flowseal", &format!(
-                            "cannot contain BAT process tree in Windows Job Object; direct child cleanup only; error={error}"
-                        )),
+                        Err(error) => {
+                            logging::error("flowseal", &format!(
+                                "cannot contain BAT process tree in Windows Job Object; aborting launch; error={error}"
+                            ));
+                            match process.terminate(std::time::Duration::ZERO) {
+                                Ok(status) => logging::info("flowseal", &format!(
+                                    "uncontained BAT direct child terminated after Job Object assignment failure; success={} code={:?}",
+                                    status.success(), status.code()
+                                )),
+                                Err(stop_error) => logging::error("flowseal", &format!(
+                                    "failed to terminate BAT child after Job Object assignment failure: {stop_error}"
+                                )),
+                            }
+                            return;
+                        },
                     }
                     logging::info("flowseal", &format!("BAT launched with embedded output capture; pid={pid}"));
                     *state = Some(process);
