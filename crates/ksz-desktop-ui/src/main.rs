@@ -161,7 +161,18 @@ mod windows_app {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetModuleHandleW(module_name: *const u16) -> Handle;
+        fn MultiByteToWideChar(
+            code_page: u32,
+            flags: u32,
+            input: *const u8,
+            input_len: i32,
+            output: *mut u16,
+            output_len: i32,
+        ) -> i32;
     }
+
+    const CP_ACP: u32 = 0;
+    const CP_OEMCP: u32 = 1;
 
     #[link(name = "shell32")]
     unsafe extern "system" {
@@ -599,8 +610,52 @@ mod windows_app {
         }
     }
 
+    fn decode_flowseal_output(bytes: &[u8]) -> String {
+        if let Ok(utf8) = std::str::from_utf8(bytes) {
+            return utf8.to_string();
+        }
+        if bytes.is_empty() {
+            return String::new();
+        }
+
+        // Flowseal batch files commonly write using the active OEM console
+        // code page (e.g. CP866). Decode that before falling back to ACP/UTF-8
+        // replacement so diagnostics remain readable on non-English Windows.
+        for code_page in [CP_OEMCP, CP_ACP] {
+            let required = unsafe {
+                MultiByteToWideChar(
+                    code_page,
+                    0,
+                    bytes.as_ptr(),
+                    bytes.len().min(i32::MAX as usize) as i32,
+                    null_mut(),
+                    0,
+                )
+            };
+            if required <= 0 {
+                continue;
+            }
+            let mut wide = vec![0u16; required as usize];
+            let written = unsafe {
+                MultiByteToWideChar(
+                    code_page,
+                    0,
+                    bytes.as_ptr(),
+                    bytes.len().min(i32::MAX as usize) as i32,
+                    wide.as_mut_ptr(),
+                    required,
+                )
+            };
+            if written > 0 {
+                wide.truncate(written as usize);
+                return String::from_utf16_lossy(&wide);
+            }
+        }
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+
     fn emit_flowseal_line(stream: ProcessOutputStream, bytes: &[u8]) {
-        let line = String::from_utf8_lossy(bytes);
+        let line = decode_flowseal_output(bytes);
         let normalized = line.trim();
         if normalized.is_empty() { return; }
         let lower = normalized.to_ascii_lowercase();
