@@ -33,6 +33,38 @@ pub fn initialize(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+
+/// Detect credentials in untrusted process output before it reaches either log sink.
+/// The complete line is discarded rather than attempting a lossy partial substitution.
+pub fn is_sensitive_output(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    const MARKERS: &[&str] = &[
+        "token=", "token:", "token ", "password=", "password:", "passwd=", "passwd:",
+        "secret=", "secret:", "authorization:", "authorization=", "bearer ",
+        "access_key=", "access-key=", "api_key=", "api-key=", "apikey=",
+        "client_secret=", "client-secret=", "refresh_token=", "refresh-token=",
+        "private_key=", "private-key=", "credential=", "credentials=", "pwd=",
+    ];
+    if MARKERS.iter().any(|marker| lower.contains(marker)) {
+        return true;
+    }
+
+    // URLs containing user-info (https://user:password@host) are sensitive even
+    // when the credential field is not named.
+    let mut rest = lower.as_str();
+    while let Some((_, after_scheme)) = rest.split_once("://") {
+        let authority = after_scheme
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default();
+        if authority.contains('@') {
+            return true;
+        }
+        rest = after_scheme;
+    }
+    false
+}
+
 pub fn info(target: &str, message: &str) {
     write("INFO", target, message);
 }
@@ -143,6 +175,30 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn detects_common_secret_fields_and_bearer_tokens() {
+        for line in [
+            "token=abc123",
+            "Authorization: Bearer abc123",
+            "https://service.test/path?access_token=abc123",
+            "apiKey=abc123",
+            "https://user:password@example.test/path",
+        ] {
+            assert!(is_sensitive_output(line), "must redact: {line}");
+        }
+    }
+
+    #[test]
+    fn keeps_non_sensitive_diagnostics() {
+        for line in [
+            "connected to 127.0.0.1:443",
+            "TLS handshake completed in 42 ms",
+            "process exited with code 0",
+        ] {
+            assert!(!is_sensitive_output(line), "must keep: {line}");
+        }
+    }
 
     #[test]
     fn initialize_truncates_previous_session_and_appends_current_events() {
