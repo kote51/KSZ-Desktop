@@ -33,17 +33,37 @@ pub fn initialize(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-
 /// Detect credentials in untrusted process output before it reaches either log sink.
 /// The complete line is discarded rather than attempting a lossy partial substitution.
 pub fn is_sensitive_output(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     const MARKERS: &[&str] = &[
-        "token=", "token:", "token ", "password=", "password:", "passwd=", "passwd:",
-        "secret=", "secret:", "authorization:", "authorization=", "bearer ",
-        "access_key=", "access-key=", "api_key=", "api-key=", "apikey=",
-        "client_secret=", "client-secret=", "refresh_token=", "refresh-token=",
-        "private_key=", "private-key=", "credential=", "credentials=", "pwd=",
+        "token=",
+        "token:",
+        "token ",
+        "password=",
+        "password:",
+        "passwd=",
+        "passwd:",
+        "secret=",
+        "secret:",
+        "authorization:",
+        "authorization=",
+        "bearer ",
+        "access_key=",
+        "access-key=",
+        "api_key=",
+        "api-key=",
+        "apikey=",
+        "client_secret=",
+        "client-secret=",
+        "refresh_token=",
+        "refresh-token=",
+        "private_key=",
+        "private-key=",
+        "credential=",
+        "credentials=",
+        "pwd=",
     ];
     if MARKERS.iter().any(|marker| lower.contains(marker)) {
         return true;
