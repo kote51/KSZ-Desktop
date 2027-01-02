@@ -369,7 +369,23 @@ mod windows_app {
                 return;
             }
         };
-        let working_directory = path.parent().unwrap_or(&installation.root).to_path_buf();
+        // FlowsealProbe canonicalizes paths on Windows, which can produce the
+        // extended-length \\\\?\\ prefix. cmd.exe does not accept that prefix
+        // in a batch-file command, so convert it to a normal Win32 path first.
+        let cmd_compatible_path = |value: &std::path::Path| -> std::path::PathBuf {
+            let text = value.to_string_lossy();
+            if let Some(rest) = text.strip_prefix(r"\\\\?\\UNC\\") {
+                std::path::PathBuf::from(format!(r"\\\\{}", rest))
+            } else if let Some(rest) = text.strip_prefix(r"\\\\?\\") {
+                std::path::PathBuf::from(rest)
+            } else {
+                value.to_path_buf()
+            }
+        };
+        let path = cmd_compatible_path(&path);
+        let working_directory = cmd_compatible_path(
+            path.parent().unwrap_or(&installation.root)
+        );
         drop(choices);
 
         let separate = !FLOWSEAL_CONSOLE_CHECKBOX.is_null()
