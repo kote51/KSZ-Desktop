@@ -681,7 +681,7 @@ mod windows_app {
     unsafe fn browse_profile_yaml() {
         if PROFILE_IMPORT_PATH.is_null() { return; }
         let mut file_buffer = vec![0u16; 32768];
-        let filter = wide("YAML files (*.yaml;*.yml)\\0*.yaml;*.yml\\0All files (*.*)\\0*.*\\0\\0");
+        let filter = wide("YAML files (*.yaml;*.yml)\0*.yaml;*.yml\0All files (*.*)\0*.*\0\0");
         let title = wide("Выберите конфигурацию Mihomo");
         let mut dialog = OpenFileNameW {
             struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
