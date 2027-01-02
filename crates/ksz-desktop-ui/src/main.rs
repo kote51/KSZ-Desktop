@@ -76,6 +76,10 @@ mod windows_app {
     static mut CURRENT_PAGE: usize = 0;
     static mut MAIN_WINDOW: Handle = null_mut();
     static mut ENGINE_STATUS_LABEL: Handle = null_mut();
+    static mut FLOWSEAL_STATUS_LABEL: Handle = null_mut();
+    static mut DPI_STATUS_LABEL: Handle = null_mut();
+    static mut MIHOMO_STATUS_LABEL: Handle = null_mut();
+    static ENGINE_PROCESS_SNAPSHOT: OnceLock<Mutex<Option<(std::time::Instant, Result<[Option<u32>; 3], String>)>>> = OnceLock::new();
     static mut NETWORK_GRAPH_LABEL: Handle = null_mut();
     static mut NETWORK_RATE_LABEL: Handle = null_mut();
     static mut ANIMATION_FRAME: usize = 0;
@@ -234,7 +238,7 @@ mod windows_app {
                 22 => (COLOR_MUTED, COLOR_BG, BRUSH_BG),
                 30..=32 => (COLOR_TEXT, COLOR_PANEL, BRUSH_PANEL),
                 40 | 41 => (COLOR_GREEN, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
-                42 => (COLOR_AMBER, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
+                42 | 45..=47 => (COLOR_AMBER, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
                 43 => (COLOR_ACCENT, COLOR_BG, BRUSH_BG),
                 44 => (COLOR_MUTED, COLOR_BG, BRUSH_BG),
                 50 | 51 => (COLOR_TEXT, COLOR_PANEL_ALT, BRUSH_PANEL_ALT),
@@ -351,15 +355,82 @@ mod windows_app {
         }
     }
 
+    fn read_engine_process_snapshot() -> Result<[Option<u32>; 3], String> {
+        let processes = ksz_platform::windows_process::find_running_images(&[
+            "winws2.exe",
+            "goodbyedpi.exe", "goodbyedpi_x86.exe", "goodbyedpi_x64.exe", "byedpi.exe",
+            "mihomo.exe", "mihomo-windows-amd64.exe",
+        ]).map_err(|error| error.to_string())?;
+        let mut found = [None, None, None];
+        for process in processes {
+            let filename = process.executable.file_name()
+                .and_then(|name| name.to_str()).unwrap_or_default();
+            if filename.eq_ignore_ascii_case("winws2.exe") {
+                found[0] = Some(process.pid);
+            } else if ["goodbyedpi.exe", "goodbyedpi_x86.exe", "goodbyedpi_x64.exe", "byedpi.exe"]
+                .iter().any(|name| filename.eq_ignore_ascii_case(name)) {
+                found[1] = Some(process.pid);
+            } else if filename.eq_ignore_ascii_case("mihomo.exe")
+                || filename.eq_ignore_ascii_case("mihomo-windows-amd64.exe") {
+                found[2] = Some(process.pid);
+            }
+        }
+        Ok(found)
+    }
+
+    fn cached_engine_process_snapshot() -> Result<[Option<u32>; 3], String> {
+        let cache = ENGINE_PROCESS_SNAPSHOT.get_or_init(|| Mutex::new(None));
+        let mut cache = cache.lock().map_err(|_| "process status cache is unavailable".to_string())?;
+        if let Some((checked_at, result)) = cache.as_ref() {
+            if checked_at.elapsed() < std::time::Duration::from_secs(2) {
+                return result.clone();
+            }
+        }
+        let result = read_engine_process_snapshot();
+        *cache = Some((std::time::Instant::now(), result.clone()));
+        result
+    }
+
+    unsafe fn set_engine_status_label(label: Handle, name: &str, pid: Option<u32>, error: bool) {
+        if label.is_null() { return; }
+        let text = if error {
+            format!("○ {name} · проверка недоступна")
+        } else if let Some(pid) = pid {
+            format!("● {name} · PID {pid} · трафик не проверен")
+        } else {
+            format!("○ {name} · процесс не запущен")
+        };
+        let value = wide(&text);
+        SetWindowTextW(label, value.as_ptr());
+        InvalidateRect(label, null(), 1);
+    }
+
     unsafe fn update_live_telemetry() {
         // Avoid polling and repainting hidden dashboard widgets on other pages.
         if CURRENT_PAGE != 0 { return; }
         ANIMATION_FRAME = ANIMATION_FRAME.wrapping_add(1);
-        if !ENGINE_STATUS_LABEL.is_null() {
-            let pulse = if ANIMATION_FRAME % 2 == 0 { "●" } else { "◉" };
-            let status = wide(&format!("{pulse}  ДВИЖКИ НЕ ПОДКЛЮЧЕНЫ  ·  ОЖИДАЮТ ИНТЕГРАЦИИ"));
-            SetWindowTextW(ENGINE_STATUS_LABEL, status.as_ptr());
-            InvalidateRect(ENGINE_STATUS_LABEL, null(), 1);
+        match cached_engine_process_snapshot() {
+            Ok(found) => {
+                set_engine_status_label(FLOWSEAL_STATUS_LABEL, "FLOWSEAL", found[0], false);
+                set_engine_status_label(DPI_STATUS_LABEL, "DPI", found[1], false);
+                set_engine_status_label(MIHOMO_STATUS_LABEL, "MIHOMO VPN", found[2], false);
+                if !ENGINE_STATUS_LABEL.is_null() {
+                    let pulse = if ANIMATION_FRAME % 2 == 0 { "●" } else { "◉" };
+                    let status = wide(&format!("{pulse}  ПРОЦЕССЫ ПРОВЕРЕНЫ · АКТИВНОСТЬ ТУННЕЛЯ НЕ ПОДТВЕРЖДЕНА"));
+                    SetWindowTextW(ENGINE_STATUS_LABEL, status.as_ptr());
+                    InvalidateRect(ENGINE_STATUS_LABEL, null(), 1);
+                }
+            }
+            Err(error) => {
+                set_engine_status_label(FLOWSEAL_STATUS_LABEL, "FLOWSEAL", None, true);
+                set_engine_status_label(DPI_STATUS_LABEL, "DPI", None, true);
+                set_engine_status_label(MIHOMO_STATUS_LABEL, "MIHOMO VPN", None, true);
+                logging::debug("engines", &format!("process status inspection failed: {error}"));
+                if !ENGINE_STATUS_LABEL.is_null() {
+                    let status = wide("○  НЕ УДАЛОСЬ ПРОВЕРИТЬ СПИСОК ПРОЦЕССОВ");
+                    SetWindowTextW(ENGINE_STATUS_LABEL, status.as_ptr());
+                }
+            }
         }
         let mut stats = MibIpStats::default();
         let mut rate = 0u64;
@@ -1079,16 +1150,22 @@ mod windows_app {
             add_text(instance, PAGE_OVERVIEW, 123, "DPI + VPN\nFlowseal + Mihomo\nСовместная работа двух движков", 280, 105, 240, 112, FONT_BODY, false);
             add_text(instance, PAGE_OVERVIEW, 124, "VPN ONLY\nMihomo VPN\nБез запуска Flowseal", 540, 105, 240, 112, FONT_BODY, false);
             add_text(instance, PAGE_OVERVIEW, 125, "СОСТОЯНИЕ ДВИЖКОВ", 20, 250, 430, 30, FONT_HEADING, false);
-            add_text(instance, PAGE_OVERVIEW, 126, "FLOWSEAL DPI\nУстановка: обнаружение доступно\nУправление: адаптер ещё не подключён", 20, 294, 360, 112, FONT_BODY, false);
-            add_text(instance, PAGE_OVERVIEW, 127, "MIHOMO VPN\nДвижок: не подключён\nУправление: в разработке", 400, 294, 360, 112, FONT_BODY, false);
-            ENGINE_STATUS_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("●  ДВИЖКИ НЕ ПОДКЛЮЧЕНЫ  ·  ОЖИДАЮТ ИНТЕГРАЦИИ").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 438, 760, 30, PAGE_OVERVIEW, 42usize as Handle, instance, null_mut());
+            add_text(instance, PAGE_OVERVIEW, 126, "FLOWSEAL DPI\nПроверяется процесс winws2.exe\nЗапущенный процесс не гарантирует фильтрацию трафика.", 20, 294, 360, 112, FONT_BODY, false);
+            add_text(instance, PAGE_OVERVIEW, 127, "MIHOMO VPN\nПроверяется процесс mihomo.exe\nНаличие процесса не подтверждает активный туннель.", 400, 294, 360, 112, FONT_BODY, false);
+            FLOWSEAL_STATUS_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("○ FLOWSEAL · проверка...").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 410, 245, 26, PAGE_OVERVIEW, 45usize as Handle, instance, null_mut());
+            DPI_STATUS_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("○ DPI · проверка...").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 280, 410, 245, 26, PAGE_OVERVIEW, 46usize as Handle, instance, null_mut());
+            MIHOMO_STATUS_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("○ MIHOMO VPN · проверка...").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 540, 410, 245, 26, PAGE_OVERVIEW, 47usize as Handle, instance, null_mut());
+            for label in [FLOWSEAL_STATUS_LABEL, DPI_STATUS_LABEL, MIHOMO_STATUS_LABEL] {
+                if !label.is_null() { SendMessageW(label, 0x0030, FONT_SMALL as usize, 1); }
+            }
+            ENGINE_STATUS_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("●  ПРОЦЕССЫ ПРОВЕРЕНЫ · АКТИВНОСТЬ ТУННЕЛЯ НЕ ПОДТВЕРЖДЕНА").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 448, 760, 30, PAGE_OVERVIEW, 42usize as Handle, instance, null_mut());
             if !ENGINE_STATUS_LABEL.is_null() { SendMessageW(ENGINE_STATUS_LABEL, 0x0030, FONT_BODY as usize, 1); }
             add_text(instance, PAGE_OVERVIEW, 170, "СЕТЕВАЯ АКТИВНОСТЬ · IPv4", 20, 492, 500, 26, FONT_SMALL, false);
             NETWORK_GRAPH_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("Ожидание данных…").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 526, 760, 54, PAGE_OVERVIEW, 43usize as Handle, instance, null_mut());
             if !NETWORK_GRAPH_LABEL.is_null() { SendMessageW(NETWORK_GRAPH_LABEL, 0x0030, FONT_HEADING as usize, 1); }
             NETWORK_RATE_LABEL = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("IPv4 · входящие + исходящие пакеты: ожидание").as_ptr(), WS_CHILD | WS_VISIBLE | SS_LEFT, 20, 584, 760, 28, PAGE_OVERVIEW, 44usize as Handle, instance, null_mut());
             if !NETWORK_RATE_LABEL.is_null() { SendMessageW(NETWORK_RATE_LABEL, 0x0030, FONT_SMALL as usize, 1); }
-            add_text(instance, PAGE_OVERVIEW, 128, "График показывает системную IPv4-активность, а не скорость VPN-туннеля. Зелёный статус появится только после подключения реальных адаптеров движков.", 20, 626, 760, 48, FONT_SMALL, false);
+            add_text(instance, PAGE_OVERVIEW, 128, "График показывает системную IPv4-активность. Статус процесса не является проверкой доступности сайтов или VPN-туннеля.", 20, 626, 760, 48, FONT_SMALL, false);
 
             // Profiles page.
             add_text(instance, PAGE_PROFILES, 130, "ПРОФИЛИ", 20, 18, 600, 34, FONT_HEADING, false);
