@@ -80,7 +80,12 @@ impl ProfileStore {
             }
             profiles.push(read_metadata(&entry.path(), &id)?);
         }
-        profiles.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+        profiles.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then(a.id.cmp(&b.id))
+        });
         Ok(profiles)
     }
 
@@ -92,7 +97,9 @@ impl ProfileStore {
             return Err(invalid("profile configuration exceeds size limit"));
         }
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        fs::File::open(path)?.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes)?;
+        fs::File::open(path)?
+            .take(MAX_CONFIG_BYTES + 1)
+            .read_to_end(&mut bytes)?;
         validate_config(&bytes)?;
         Ok(bytes)
     }
@@ -127,13 +134,21 @@ impl ProfileStore {
         let config = self.read_config(id)?;
         let destination = destination.as_ref();
         if destination.exists() {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "export destination already exists"));
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "export destination already exists",
+            ));
         }
-        let parent = destination.parent().ok_or_else(|| invalid("export destination has no parent"))?;
+        let parent = destination
+            .parent()
+            .ok_or_else(|| invalid("export destination has no parent"))?;
         if !parent.is_dir() {
             return Err(invalid("export destination parent does not exist"));
         }
-        let mut file = OpenOptions::new().write(true).create_new(true).open(destination)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(destination)?;
         if let Err(error) = file.write_all(&config).and_then(|_| file.sync_all()) {
             let _ = fs::remove_file(destination);
             return Err(error);
@@ -146,7 +161,10 @@ impl ProfileStore {
         // Canonicalize again immediately before deletion; never recurse outside root.
         let canonical = fs::canonicalize(&directory)?;
         if canonical.parent() != Some(self.root.as_path()) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "profile directory escaped store"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "profile directory escaped store",
+            ));
         }
         fs::remove_dir_all(canonical)
     }
@@ -158,11 +176,17 @@ impl ProfileStore {
         let candidate = self.root.join(id);
         let metadata = fs::symlink_metadata(&candidate)?;
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "profile path is not a real directory"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "profile path is not a real directory",
+            ));
         }
         let canonical = fs::canonicalize(candidate)?;
         if canonical.parent() != Some(self.root.as_path()) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "profile path escaped store"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "profile path escaped store",
+            ));
         }
         Ok(canonical)
     }
@@ -186,21 +210,37 @@ fn read_metadata(directory: &Path, expected_id: &str) -> io::Result<Profile> {
     let mut updated = None;
     let mut config_bytes = None;
     for line in text.lines() {
-        let (key, value) = line.split_once('=').ok_or_else(|| invalid("malformed profile metadata"))?;
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| invalid("malformed profile metadata"))?;
         match key {
             "version" => version = Some(value),
             "id" => id = Some(value),
             "name_hex" => name = Some(value),
-            "updated" => updated = Some(value.parse::<u64>().map_err(|_| invalid("invalid update timestamp"))?),
-            "config_bytes" => config_bytes = Some(value.parse::<u64>().map_err(|_| invalid("invalid config size"))?),
+            "updated" => {
+                updated = Some(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| invalid("invalid update timestamp"))?,
+                )
+            }
+            "config_bytes" => {
+                config_bytes = Some(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| invalid("invalid config size"))?,
+                )
+            }
             _ => return Err(invalid("unknown profile metadata field")),
         }
     }
     if version != Some(FORMAT_VERSION) || id != Some(expected_id) {
         return Err(invalid("unsupported or mismatched profile metadata"));
     }
-    let name = String::from_utf8(hex_decode(name.ok_or_else(|| invalid("missing profile name"))?)?)
-        .map_err(|_| invalid("profile name is not UTF-8"))?;
+    let name = String::from_utf8(hex_decode(
+        name.ok_or_else(|| invalid("missing profile name"))?,
+    )?)
+    .map_err(|_| invalid("profile name is not UTF-8"))?;
     validate_name(&name)?;
     let config_bytes = config_bytes.ok_or_else(|| invalid("missing config size"))?;
     if config_bytes > MAX_CONFIG_BYTES {
@@ -218,21 +258,32 @@ fn safe_file(directory: &Path, name: &str) -> io::Result<PathBuf> {
     let path = directory.join(name);
     let metadata = fs::symlink_metadata(&path)?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "profile file is not a regular file"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "profile file is not a regular file",
+        ));
     }
     let canonical = fs::canonicalize(path)?;
     if canonical.parent() != Some(directory) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "profile file escaped directory"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "profile file escaped directory",
+        ));
     }
     Ok(canonical)
 }
 
 fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let parent = path.parent().ok_or_else(|| invalid("file path has no parent"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("file path has no parent"))?;
     let nonce = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let temporary = parent.join(format!(".ksz-tmp-{}-{nonce}", std::process::id()));
     let result = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
         file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
@@ -244,7 +295,6 @@ fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     }
     result
 }
-
 
 #[cfg(not(windows))]
 fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
@@ -261,17 +311,31 @@ fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
     let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-    let destination: Vec<u16> = destination.as_os_str().encode_wide().chain(Some(0)).collect();
+    let destination: Vec<u16> = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
     let result = unsafe {
-        MoveFileExW(source.as_ptr(), destination.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
     };
-    if result == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    if result == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 fn validate_name(name: &str) -> io::Result<()> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.len() > 120 || trimmed.chars().any(char::is_control) {
-        return Err(invalid("profile name must be 1-120 bytes and contain no control characters"));
+        return Err(invalid(
+            "profile name must be 1-120 bytes and contain no control characters",
+        ));
     }
     Ok(())
 }
@@ -291,13 +355,23 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn new_id() -> String {
-    let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
     let counter = NEXT_ID.fetch_add(1, Ordering::Relaxed) as u128;
-    format!("{:016x}{:016x}", time ^ ((std::process::id() as u128) << 64), counter)
+    format!(
+        "{:016x}{:016x}",
+        time ^ ((std::process::id() as u128) << 64),
+        counter
+    )
 }
 
 fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -314,11 +388,19 @@ fn hex_decode(value: &str) -> io::Result<Vec<u8>> {
     if value.len() % 2 != 0 {
         return Err(invalid("invalid hex metadata"));
     }
-    value.as_bytes().chunks_exact(2).map(|pair| {
-        let high = (pair[0] as char).to_digit(16).ok_or_else(|| invalid("invalid hex metadata"))?;
-        let low = (pair[1] as char).to_digit(16).ok_or_else(|| invalid("invalid hex metadata"))?;
-        Ok(((high << 4) | low) as u8)
-    }).collect()
+    value
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let high = (pair[0] as char)
+                .to_digit(16)
+                .ok_or_else(|| invalid("invalid hex metadata"))?;
+            let low = (pair[1] as char)
+                .to_digit(16)
+                .ok_or_else(|| invalid("invalid hex metadata"))?;
+            Ok(((high << 4) | low) as u8)
+        })
+        .collect()
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -336,14 +418,18 @@ mod tests {
     impl Temp {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "ksz-profile-store-{}-{}", std::process::id(), TEST_ID.fetch_add(1, Ordering::Relaxed)
+                "ksz-profile-store-{}-{}",
+                std::process::id(),
+                TEST_ID.fetch_add(1, Ordering::Relaxed)
             ));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
     }
     impl Drop for Temp {
-        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
@@ -356,7 +442,10 @@ mod tests {
         let renamed = store.rename(&first.id, "Primary").unwrap();
         assert_eq!(renamed.name, "Primary");
         let copy = store.duplicate(&first.id, "Backup").unwrap();
-        assert_eq!(store.read_config(&copy.id).unwrap(), store.read_config(&first.id).unwrap());
+        assert_eq!(
+            store.read_config(&copy.id).unwrap(),
+            store.read_config(&first.id).unwrap()
+        );
         store.delete(&first.id).unwrap();
         assert_eq!(store.list().unwrap().len(), 1);
     }
@@ -371,7 +460,10 @@ mod tests {
         let export = temp.0.join("export.yaml");
         store.export_to(&profile.id, &export).unwrap();
         assert_eq!(fs::read(&export).unwrap(), b"a: 2");
-        assert_eq!(store.export_to(&profile.id, &export).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            store.export_to(&profile.id, &export).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
     }
 
     #[test]
@@ -380,7 +472,9 @@ mod tests {
         let store = ProfileStore::open(&temp.0).unwrap();
         assert!(store.read_config("../outside").is_err());
         assert!(store.import("../bad", b"x").is_err());
-        assert!(store.import("ok", &vec![b'x'; MAX_CONFIG_BYTES as usize + 1]).is_err());
+        assert!(store
+            .import("ok", &vec![b'x'; MAX_CONFIG_BYTES as usize + 1])
+            .is_err());
     }
 
     #[test]
@@ -393,7 +487,10 @@ mod tests {
             fs::create_dir(&outside).unwrap();
             let id = "0123456789abcdef0123456789abcdef";
             std::os::unix::fs::symlink(&outside, store.root().join(id)).unwrap();
-            assert_eq!(store.read_config(id).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(
+                store.read_config(id).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
         }
     }
 }
