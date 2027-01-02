@@ -1380,12 +1380,11 @@ mod windows_app {
                 .map(|value| value.trim().eq_ignore_ascii_case("enabled"))
                 .unwrap_or(false);
             RESOURCE_SAVER_ENABLED.store(resource_saver_enabled, Ordering::Relaxed);
-            add_text(instance, PAGE_SETTINGS, 169, "ЭКОНОМИЯ РЕСУРСОВ", 20, 350, 400, 26, FONT_SMALL, false);
-            let resource_saver_text = wide("Снизить частоту фоновых проверок и отключить анимацию");
+            let resource_saver_text = wide("Экономия ресурсов: реже опрашивать движки и отключить анимацию");
             RESOURCE_SAVER_CHECKBOX = CreateWindowExW(
                 0, wide("BUTTON").as_ptr(), resource_saver_text.as_ptr(),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX | BS_FLAT,
-                20, 375, 740, 30, hwnd, 505usize as Handle, instance, null_mut(),
+                20, 350, 740, 28, PAGE_SETTINGS, 505usize as Handle, instance, null_mut(),
             );
             if !RESOURCE_SAVER_CHECKBOX.is_null() {
                 let empty = wide("");
